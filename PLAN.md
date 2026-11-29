@@ -236,7 +236,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_observability.py -q`
   - **Критерий готовности:** Приложение стартует через `uvicorn app.main:app --workers 1`, `/api/health` возвращает `200`, `/metrics` отдаёт метрики Prometheus, логи пишутся в JSON без секретов.
 
-- [ ] **Шаг 1.2. Контейнеризация Docker Compose, Nginx Gateway и Prometheus**
+- [x] **Шаг 1.2. Контейнеризация Docker Compose, Nginx Gateway и Prometheus**
   - **Цель:** Настроить локальное окружение из контейнеров (`postgres`, `redis`, `backend`, `nginx`, `prometheus`) с 1 worker-процессом Uvicorn (`architecture.pdf` табл. 8) и проксированием `/api/*`, `/ws` и SPA-статики через Nginx.
   - **Файлы:** `docker-compose.yml`, `backend/Dockerfile`, `infra/nginx/nginx.conf`, `infra/prometheus/prometheus.yml`, `frontend/Dockerfile` (временная заглушка `index.html` до шага 4.4, чтобы Nginx сразу стартовал).
   - **ФТ / UC / СЦ / Архитектура:** НФТ «Ограничения реализации» и «Совместимость», `architecture.pdf` 3.1.2 (табл. 1, рис. 2), табл. 8 (1 worker Uvicorn), табл. 10 (`Обратный прокси (Nginx)`).

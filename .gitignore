@@ -1,5 +1,25 @@
-.DS_Store
-__pycache__/
-*.pyc
-*.egg-info/
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
 .venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
