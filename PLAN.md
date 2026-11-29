@@ -244,7 +244,7 @@ maze-clash/
   - **Команда проверки:** `docker compose config && docker compose up -d --build && curl -fsS http://localhost/api/health`
   - **Критерий готовности:** Все 5 контейнеров в статусе `healthy`/`running`, Nginx маршрутизирует `/api/*`, Prometheus видит target `UP`.
 
-- [ ] **Шаг 1.3. Слой предметной области (`Domain Layer`: сущности, перечисления, абстрактные репозитории)**
+- [x] **Шаг 1.3. Слой предметной области (`Domain Layer`: сущности, перечисления, абстрактные репозитории)**
   - **Цель:** Определить ядро домена строго без зависимостей от SQLAlchemy, FastAPI и Redis (`architecture.pdf` 3.2.1, рис. 5).
   - **Файлы:** `backend/app/domain/enums.py`, `backend/app/domain/entities.py`, `backend/app/domain/repositories.py`, `backend/app/domain/exceptions.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ДС-1`, `ДС-2`, `ДС-3`, `architecture.pdf` 3.2.1 (рис. 5: `User`, `Match`, `Complaint`, `AuditLog`, `DomainEnums`, `IUserRepository`, `IMatchRepository`, `IComplaintRepository`, `IAuditRepository`), табл. 2 (`p1_points`, `p2_points`, `finished_at` + `created_at`).

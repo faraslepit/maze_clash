@@ -1,0 +1,22 @@
+class DomainError(Exception):
+    """Base exception for domain invariant violations."""
+
+
+class ValidationError(DomainError):
+    """Raised when domain input or invariant validation fails."""
+
+
+class ConflictError(DomainError):
+    """Raised on uniqueness or concurrent state conflicts."""
+
+
+class ForbiddenError(DomainError):
+    """Raised when an actor lacks permission for an action."""
+
+
+class NotFoundError(DomainError):
+    """Raised when a requested domain entity does not exist."""
+
+
+class InvalidStateTransitionError(DomainError):
+    """Raised when an entity lifecycle transition is not allowed."""
