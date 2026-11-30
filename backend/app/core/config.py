@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,7 +15,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://maze:maze@localhost:5432/maze_clash"
     redis_url: str = "redis://localhost:6379/0"
 
-    jwt_secret_key: str = "dev-insecure-secret-change-me"
+    jwt_secret_key: str = Field(..., min_length=1)
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
 

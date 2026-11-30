@@ -20,3 +20,7 @@ class NotFoundError(DomainError):
 
 class InvalidStateTransitionError(DomainError):
     """Raised when an entity lifecycle transition is not allowed."""
+
+
+class UnauthorizedError(DomainError):
+    """Raised when authentication credentials or tokens are missing or invalid."""

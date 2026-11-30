@@ -272,7 +272,7 @@ maze-clash/
 
 ### Итерация 2. Auth & User Module и RBAC-middleware (`ФТ-1`, `architecture.pdf` 3.3.5 (2))
 
-- [ ] **Шаг 2.1. Репозиторий пользователей `SQLAlchemyUserRepository` и крипто-утилиты (`Argon2id` + `JWT`)**
+- [x] **Шаг 2.1. Репозиторий пользователей `SQLAlchemyUserRepository` и крипто-утилиты (`Argon2id` + `JWT`)**
   - **Цель:** Реализовать чтение/создание пользователей в PostgreSQL с регистронезависимым поиском по логину и безопасное хеширование паролей (`Argon2id`, вызов хеширования и проверки строго через `asyncio.to_thread` во избежание блокировки event loop во время матчей `[ДОПУЩЕНИЕ №15]`) с выпуском/валидацией `JWT` (`HS256`, `exp = 24 ч` `[ДОПУЩЕНИЕ]`).
   - **Файлы:** `backend/app/core/security.py`, `backend/app/infrastructure/db/repositories.py` (`SQLAlchemyUserRepository` — `get_by_id`, `get_by_login_ci`, `create`).
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-1`, `UC-01`, `UC-02`, `Д-17` (аналитика: логин без учёта регистра), `architecture.pdf` 3.1.3, 3.2.1 (`IUserRepository`).

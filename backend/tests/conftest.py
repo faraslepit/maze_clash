@@ -1,4 +1,7 @@
+import os
 from collections.abc import AsyncIterator
+
+os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-for-pytest-min-32b")
 
 import pytest
 from redis.asyncio import Redis
