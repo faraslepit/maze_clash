@@ -252,7 +252,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_domain_and_enums.py -q`
   - **Критерий готовности:** Все доменные инварианты (запрет отмены активного матча, запрет пересмотра решённой жалобы и т.д.) проверены unit-тестами; `app/domain` не импортирует инфраструктурные библиотеки.
 
-- [ ] **Шаг 1.4. Схема PostgreSQL 16, миграции Alembic и базовый клиент Redis 7**
+- [x] **Шаг 1.4. Схема PostgreSQL 16, миграции Alembic и базовый клиент Redis 7**
   - **Цель:** Описать ORM-модели, создать первую миграцию Alembic со всеми ограничениями целостности (`architecture.pdf` табл. 2) и подключить пул `redis.asyncio`.
   - **Файлы:** `backend/alembic.ini`, `backend/alembic/env.py`, `backend/alembic/versions/0001_initial_schema.py`, `backend/app/infrastructure/db/session.py`, `backend/app/infrastructure/db/models.py`, `backend/app/infrastructure/redis/client.py`, `backend/tests/conftest.py`, `backend/tests/integration/test_migrations_and_redis.py`.
   - **ФТ / UC / СЦ / Архитектура:** `architecture.pdf` 3.2.2 (табл. 2: уникальный функциональный индекс `LOWER(username)`, `CHECK (total_points >= 0)`, `CHECK (player1_id <> player2_id)`, индекс `(status, finished_at DESC)`, `UNIQUE (match_id, reporter_id)`), табл. 10 (`Alembic Migrations`), `UC-01`, `UC-12`.
