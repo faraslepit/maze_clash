@@ -306,7 +306,7 @@ maze-clash/
 
 ---
 
-### Итерация 3. Game Engine Module (`ФТ-3`, `ФТ-4`, `ФТ-5`, определение исхода `ФТ-6`, `architecture.pdf` 3.3.5 (3))
+### Итерация 3. Game Engine Module (`ФТ-3`, `ФТ-4`, `ФТ-5`, определение исхода `ФТ-6`, `architecture.pdf` 3.3.5 (3)) — ЗАВЕРШЕНА (`3.1`–`3.5`)
 
 > Игровой движок строится полностью в памяти (`In-Memory`), без единого SQL-запроса при разрешении хода. Зависимости от будущего `WebSocketConnectionManager` (Итерация 4) и `RatingService` (Итерация 5) инвертированы через порты `IMatchNotifier` и `IMatchLifecycleHandler` в `app/modules/game_engine/ports.py`.
 
@@ -350,7 +350,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_turn_resolver.py -q`
   - **Критерий готовности:** Вся логика разрешения такта чиста, детерминирована, не содержит I/O и покрывает все ветви `АД-2` и `АД-4`.
 
-- [ ] **Шаг 3.5. `MatchTimerManager`, `MatchSession` и `GameSessionManager` (таймеры 15 с / 30 с, пауза/реконнект, измерение `turn_resolution_seconds` < 200 мс)**
+- [x] **Шаг 3.5. `MatchTimerManager`, `MatchSession` и `GameSessionManager` (таймеры 15 с / 30 с, пауза/реконнект, измерение `turn_resolution_seconds` < 200 мс)**
   - **Цель:** Реализовать потокобезопасное (`asyncio.Lock`) управление сессией матча, отсчёт таймеров по `time.monotonic()` (`15 с` на ход вне зависимости от уровня, остановка и продолжение с остатка при паузе, независимые `30 с` таймеры переподключения для каждого игрока), реестр `active_matches` / `user_to_match`, graceful shutdown с завершением незавершённых матчей как `ABORTED`. В `MatchSession` замерять `time.monotonic()` от приёма второго хода (или срабатывания таймера хода) до завершения рассылки `turn.state` обоим игрокам и записывать значение в Prometheus-гистограмму `turn_resolution_seconds` (`[ДОПУЩЕНИЕ №15]`). Рассылку `turn.state` выполнять **вне `asyncio.Lock` матча** через `asyncio.gather` с тайм-аутом на каждый сокет; финализацию матча в БД (`finalize_match`) вызывать **после** отправки `turn.state` (вне замера `turn_resolution_seconds`).
   - **Файлы:** `backend/app/modules/game_engine/timers.py`, `backend/app/modules/game_engine/session.py`, `backend/app/modules/game_engine/manager.py`, `backend/tests/unit/test_match_timers_and_session.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-3`, `ФТ-4`, `ФТ-5`, `ФТ-6`, `UC-04`–`UC-10`, `АД-3`, `ДС-1`, `СЦ-04`–`СЦ-07`, НФТ `200 мс`, `15 с`, `30 с`, `[ДОПУЩЕНИЕ №9]`, `[ДОПУЩЕНИЕ №15]`, `architecture.pdf` 3.1.4 (рис. 4), табл. 8.
@@ -618,6 +618,15 @@ maze-clash/
     - Каждый пропуск увеличивает счётчик пропусков подряд игрока (`p1_consecutive_skips` / `p2_consecutive_skips`) на `1`; любой реальный ход (`Direction`, включая упор в стену или границу по `Д-03`) сбрасывает счётчик этого игрока в `0`.
     - `both_consecutive_skips = min(p1_consecutive_skips, p2_consecutive_skips)` — число тактов подряд, когда оба игрока пропускали ход одновременно. Исход `ABORTED` (`winner_id=None`, `0/0` очков) наступает при `p1_consecutive_skips >= max_consecutive_skips and p2_consecutive_skips >= max_consecutive_skips`; реальный ход хотя бы одного игрока сбрасывает `both_consecutive_skips` в `0` и предотвращает `ABORTED`.
     - Приоритет исходов: достижение выхода (`DRAW` при одновременном достижении по `Д-06`, иначе `WIN` первому достигшему) проверяется строго раньше `ABORTED`; при совпадении условий в одном такте победа/ничья имеет приоритет над `ABORTED`.
+
+29. **`[ДОПУЩЕНИЕ №29]` Возврат `Mapping[UUID, int]` из `IMatchLifecycleHandler.on_match_finished` (Шаг 3.5):**
+    - Порт `IMatchLifecycleHandler.on_match_finished(match_id, outcome, winner_id)` обновлён с `None` на `Mapping[UUID, int]`, чтобы внешний обработчик (`RatingService`) возвращал начисленные дельты очков по `user_id` для передачи в клиентское событие `match.finished`, не внося логику подсчёта рейтинга в `game_engine`.
+
+30. **`[ДОПУЩЕНИЕ №30]` Таймеры, коды ошибок движка, сбой финализации и правило 30 с переподключения (Шаг 3.5):**
+    - Измерение `turn_resolution_seconds` выполняется через внедряемый колбэк `turn_duration_observer: Callable[[float], None]` (по умолчанию лениво обращается к `TURN_RESOLUTION_SECONDS.observe` из `app/core/metrics.py`, чтобы `game_engine` не импортировал `fastapi`).
+    - Ошибки `MatchSession` / `GameSessionManager` оформлены как `GameEngineError(DomainError)` с кодами из `[ДОПУЩЕНИЕ №4]` (`MATCH_PAUSED`, `TURN_ALREADY_SUBMITTED`, `TURN_EXPIRED`, `NOT_IN_MATCH`, `ALREADY_IN_MATCH`, `INVALID_DIRECTION`); ход в завершённый матч возвращает `NOT_IN_MATCH` (по `СЦ-04` И3), повторные внутренние события после `FINISHED` игнорируются идемпотентно.
+    - При исключении в `IMatchLifecycleHandler.on_match_finished` (ситуация `СЦ-07` И1 на уровне движка) ошибка логируется без секретов, а `match.finished` всё равно доставляется обоим игрокам с `points_delta=0` (best-effort через `asyncio.gather` с тайм-аутом сокета); сбой или тайм-аут отправки одному игроку не прерывает матч и не блокирует второго.
+    - При истечении 30-секундного таймера переподключения `on_reconnect_timeout(user_id)`: если второй игрок подключён — матч завершается как `TECH_WIN` оставшемуся (`СЦ-06` И1); если оба игрока отключены — `ABORTED` с `0/0` (`СЦ-06` А1, И2).
 
 ---
 

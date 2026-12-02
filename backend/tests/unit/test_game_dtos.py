@@ -284,8 +284,9 @@ class _FakeLifecycleHandler:
         match_id,
         outcome: MatchOutcome,
         winner_id,
-    ) -> None:
+    ) -> dict:
         self.calls.append(f"finished:{outcome.value}")
+        return {}
 
 
 async def test_ports_protocols_with_fake_implementations() -> None:

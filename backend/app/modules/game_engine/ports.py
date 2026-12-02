@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -74,6 +75,6 @@ class IMatchLifecycleHandler(Protocol):
         match_id: UUID,
         outcome: MatchOutcome,
         winner_id: UUID | None,
-    ) -> None:
-        """Persist final match outcome and award points strictly after turn.state (Assumption 9)."""
+    ) -> Mapping[UUID, int]:
+        """Persist final match outcome, award points after turn.state, and return deltas."""
         ...
