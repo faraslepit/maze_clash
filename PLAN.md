@@ -334,7 +334,7 @@ maze-clash/
   - **Команда проверки:** `PYTHONPATH=backend python3 tools/maze_stats.py --seeds 200`
   - **Критерий готовности:** Отчёт выведен для всех 3 уровней, 100% лабиринтов имеют >= 2 независимых маршрутов, средние длины путей соответствуют ориентирам 30 / 45 / 60.
 
-- [ ] **Шаг 3.3. `FogOfWarService` и `PlayerMatchState` (туман войны и память карты `O(R²)`)**
+- [x] **Шаг 3.3. `FogOfWarService` и `PlayerMatchState` (туман войны и память карты `O(R²)`)**
   - **Цель:** Реализовать расчёт видимых клеток в радиусе `vision_radius` (стены обзор не закрывают, `Д-07`), независимое накопление `discovered_cells` для каждого игрока и формирование индивидуального `MatchStateDTO` (координаты соперника передаются только при попадании в радиус видимости, полная карта и `seed` отсутствуют).
   - **Файлы:** `backend/app/modules/game_engine/fog_of_war.py`, `backend/tests/unit/test_fog_of_war.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-5`, `UC-08`, `Д-07`, `СЦ-03`, `СЦ-04`, `СЦ-06`, НФТ «Безопасность», `architecture.pdf` 3.1.4 (рис. 4), табл. 7, табл. 8 (`O(R^2)`).
@@ -608,6 +608,10 @@ maze-clash/
 26. **`[ДОПУЩЕНИЕ №26]` Наблюдаемость запасного варианта `MazeGenerator.last_used_fallback` и подтверждённые размеры `14×14 / 19×19 / 24×24` (Шаг 3.2а):**
     - Для учёта срабатываний детерминированного запасного варианта в `tools/maze_stats.py` без изменения сигнатуры `MazeGenerator.generate(...) -> MazeGrid` на экземпляре `MazeGenerator` выставляется флаг `last_used_fallback: bool`.
     - По итогам замеров `tools/maze_stats.py` (200 `seed`, `loop_factor = 0.10`) размеры по умолчанию в `MatchConfig`, `Settings` и `.env.example` обновлены и подтверждены пользователем: `easy = 14×14` (средний путь `30.93`), `medium = 19×19` (`45.05`), `hard = 24×24` (`58.31`), что укладывается в целевые ориентиры `~30 / 45 / 60` (`27–33 / 40–50 / 54–66`) при `100%` 2+ маршрутов и `0%` запасного варианта.
+
+27. **`[ДОПУЩЕНИЕ №27]` Параметризация метаданных `MatchMeta` и разделение `reveal()` / `build_state()` в `FogOfWarService` (Шаг 3.3):**
+    - Для передачи `match_id`, `turn_number`, `turn_deadline_utc`, `status` и `waiting_for_opponent` без связывания `FogOfWarService` с `MatchSession` введён неизменяемый объект `MatchMeta`.
+    - `reveal(player_state, maze)` и `build_state(..., include_discovered=False)` выполняются за `O(R²)` (с детерминированным порядком клеток по `(y, x)`); `discovered_cells` формируется только при `include_discovered=True` (`match.started` и `player.reconnected` по `[ДОПУЩЕНИЕ №4]`).
 
 ---
 
