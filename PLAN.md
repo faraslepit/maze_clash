@@ -270,7 +270,7 @@ maze-clash/
 
 ---
 
-### Итерация 2. Auth & User Module и RBAC-middleware (`ФТ-1`, `architecture.pdf` 3.3.5 (2))
+### Итерация 2. Auth & User Module и RBAC-middleware (`ФТ-1`, `architecture.pdf` 3.3.5 (2)) — ЗАВЕРШЕНА (`2.1`–`2.4`)
 
 - [x] **Шаг 2.1. Репозиторий пользователей `SQLAlchemyUserRepository` и крипто-утилиты (`Argon2id` + `JWT`)**
   - **Цель:** Реализовать чтение/создание пользователей в PostgreSQL с регистронезависимым поиском по логину и безопасное хеширование паролей (`Argon2id`, вызов хеширования и проверки строго через `asyncio.to_thread` во избежание блокировки event loop во время матчей `[ДОПУЩЕНИЕ №15]`) с выпуском/валидацией `JWT` (`HS256`, `exp = 24 ч` `[ДОПУЩЕНИЕ]`).
@@ -296,7 +296,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && python -m app.seed_admin && pytest tests/integration/test_seed_admin.py -q`
   - **Критерий готовности:** После старта БД в системе гарантированно есть ровно один начальный `ADMIN`, данные читаются из env.
 
-- [ ] **Шаг 2.4. `API & Auth Middleware` (`RBACGuard`) и REST-маршруты `/api/auth/*`**
+- [x] **Шаг 2.4. `API & Auth Middleware` (`RBACGuard`) и REST-маршруты `/api/auth/*`**
   - **Цель:** Реализовать FastAPI-зависимости `get_current_user` (с проверкой подписи JWT и чтением актуальных `status == ACTIVE` и `role` напрямую из PostgreSQL по PK `users.id` без Redis-кэша статуса `[ДОПУЩЕНИЕ №3]`) и `require_roles(...)`, а также эндпоинты `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` `[ДОПУЩЕНИЕ №12]`.
   - **Файлы:** `backend/app/gateway/dependencies.py`, `backend/app/gateway/routers/auth.py`, `backend/app/main.py`, `backend/tests/integration/test_auth_api.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-1`, `UC-01`, `UC-02`, `СЦ-01`, `СЦ-02`, НФТ «Безопасность» (доступ только авторизованным, разграничение по ролям), `architecture.pdf` табл. 3, табл. 10 (`RBACGuard`).
@@ -575,6 +575,10 @@ maze-clash/
 19. **`[ДОПУЩЕНИЕ №19]` Поведение `seed_admin` при наличии другого `ADMIN` и строгие env-переменные:**
     - `ADMIN_USERNAME` и `ADMIN_PASSWORD` не имеют значений по умолчанию в коде и обязательны при запуске `python -m app.seed_admin`.
     - Если в БД уже есть другой `ADMIN` с другим логином, `seed_admin` создаёт ещё одного `ADMIN` только при явном незанятом `ADMIN_USERNAME`, не удаляя и не изменяя существующих администраторов. Если указанный `ADMIN_USERNAME` уже занят пользователем с ролью `!= ADMIN`, скрипт завершается ошибкой и не повышает роль.
+
+20. **`[ДОПУЩЕНИЕ №20]` Формат ответа `POST /api/auth/register` и единый формат ошибок REST:**
+    - `POST /api/auth/register` возвращает `201 Created` с `UserDTO` (`{id, username, role, status}`) без выдачи JWT, так как по `UC-01` после регистрации пользователь переходит ко входу (`UC-02`).
+    - Все ошибки REST API (включая `422` Pydantic) приводятся к единому формату `{"error": {"code": ..., "message": ...}}` без поля `input`, стек-трейсов и деталей БД.
 
 ---
 
