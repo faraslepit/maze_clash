@@ -23,3 +23,6 @@ frontend/dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Local coursework requirements (not published to git)
+_course_requirements/
