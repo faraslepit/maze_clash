@@ -310,7 +310,7 @@ maze-clash/
 
 > Игровой движок строится полностью в памяти (`In-Memory`), без единого SQL-запроса при разрешении хода. Зависимости от будущего `WebSocketConnectionManager` (Итерация 4) и `RatingService` (Итерация 5) инвертированы через порты `IMatchNotifier` и `IMatchLifecycleHandler` в `app/modules/game_engine/ports.py`.
 
-- [ ] **Шаг 3.1. Конфигурация `MatchConfig`, DTO движка и порты `IMatchNotifier` / `IMatchLifecycleHandler`**
+- [x] **Шаг 3.1. Конфигурация `MatchConfig`, DTO движка и порты `IMatchNotifier` / `IMatchLifecycleHandler`**
   - **Цель:** Зафиксировать параметры матча строго в `MatchConfig`: `turn_timeout_sec=15`, `reconnect_timeout_sec=30`, `sizes_by_level` в **клетках** (`easy=12×12`, `medium=16×16`, `hard=20×20` `[ДОПУЩЕНИЕ №2]`), `vision_radius=2` (`[ДОПУЩЕНИЕ №2]`), `loop_factor=0.10` (`[ДОПУЩЕНИЕ №14]`), `max_consecutive_skips=10` (`[ДОПУЩЕНИЕ №2]`), строгие DTO (`MoveCommandDTO`, `MatchStateDTO` с `vision_radius` и опциональным `discovered_cells` `[ДОПУЩЕНИЕ №4]`) и интерфейсы уведомлений/жизненного цикла.
   - **Файлы:** `backend/app/modules/game_engine/config.py`, `backend/app/modules/game_engine/dto.py`, `backend/app/modules/game_engine/ports.py`, `backend/tests/unit/test_game_dtos.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-3`, `ФТ-4`, `ФТ-5`, `UC-05`, `UC-08`, `architecture.pdf` 3.1.4 (рис. 4: `MatchConfig`), 3.2.1 (рис. 5: `MoveCommandDTO`, `MatchStateDTO`), табл. 8 (защита от утечки и бесконечного удержания).
@@ -499,7 +499,7 @@ maze-clash/
    - Размеры и `vision_radius` задаются **только через `MatchConfig`** (и env).
    - **Модель сетки (`MazeGrid`):** размеры задаются в **клетках** (`W × H` проходимых клеток, где стены хранятся на рёбрах в `BitMatrix`), а не в блоках `(2n+1)`. Стартовые значения: `easy = 12 × 12`, `medium = 16 × 16`, `hard = 20 × 20`.
    - **Целевой ориентир по длине пути:** средний кратчайший путь `start_pos → exit_pos` ~`30` / `45` / `60` ходов (подтверждается и при необходимости балансируется через `tools/maze_stats.py` в шаге `3.2а`, чтобы партия длилась 3–10 минут).
-   - `vision_radius = 2` (квадрат Чебышёва `max(|dx|, |dy|) <= 2`, окно `5 × 5` вокруг игрока; стены обзор не закрывают по `Д-07` аналитики; расчёт строго `O(R²)` по табл. 8).
+   - `vision_radius = 2` (квадрат Чебышёва `max(|dx|, |dy|) <= 2`, окно `5 × 5` вокруг игрока; стены обзор не закрывают по `Д-07` аналитики; расчёт строго `O(R²)` без лучей и теней по табл. 8).
    - `max_consecutive_skips = 10` (если **оба** игрока подряд пропустили 10 ходов, т.е. 150 с полного бездействия, матч завершается с исходом `ABORTED` и `0 / 0` очков).
 
 3. **`[ДОПУЩЕНИЕ №3]` Срок жизни JWT и проверка блокировки уже выданного токена [ПОДТВЕРЖДЕНО С УТОЧНЕНИЯМИ]:**
@@ -512,7 +512,7 @@ maze-clash/
      - `queue.joined`: `{level}` — подтверждение постановки в очередь (`СЦ-03` А1);
      - `queue.left`: `{reason}` — подтверждение отмены поиска (`СЦ-03` А2);
      - `error`: `{code, message}` — унифицированная ошибка по WS (`ALREADY_IN_QUEUE`, `ALREADY_IN_MATCH`, `INVALID_LEVEL`, `USER_BLOCKED`, `MATCH_PAUSED`, `TURN_ALREADY_SUBMITTED`, `TURN_EXPIRED`, `NOT_IN_MATCH`, `INVALID_DIRECTION`, `FORBIDDEN_ROLE`).
-   - Расширение `MatchStateDTO` (рис. 5): добавить `maze_width`, `maze_height`, `vision_radius` (требуется НФТ отображения радиуса без доп. действий), `turn_number`, `waiting_for_opponent`, `discovered_cells: list[CellDTO] | None` (заполняется при `match.started` и `player.reconnected` для восстановления «памяти» карты по `UC-08`/`UC-09`).
+   - Расширение `MatchStateDTO` (рис. 5: `match_id`, `position`, `opponent_pos`, `visible_cells`, `turn_deadline_utc`, `status`): добавить `maze_width`, `maze_height`, `vision_radius` (требуется НФТ отображения радиуса без доп. действий), `turn_number`, `waiting_for_opponent`, `discovered_cells: list[CellDTO] | None` (заполняется при `match.started` и `player.reconnected` для восстановления «памяти» карты по `UC-08`/`UC-09`).
    - Событие `player.reconnected` рассылается **обоим** игрокам матча (`АД-3`, `СЦ-06` шаг 7): вернувшемуся — с его `discovered_cells`, сопернику — с обновлённым `turn_deadline_utc` после возобновления таймера.
 
 5. **`[ДОПУЩЕНИЕ №5]` Момент создания строки `matches` в БД (`СД-1` vs финал в `architecture.pdf`):**
@@ -550,7 +550,7 @@ maze-clash/
     - Файлы `design.docx`, `analytics.pdf`, `architecture.pdf` находятся в корне проекта, а не в `/docs`. Они сохранены на месте без перемещения; файл трассировки создан в `/docs/TRACE.md`.
 
 14. **`[ДОПУЩЕНИЕ №14]` Несколько независимых маршрутов в лабиринте (уточнение к `Д-08` из `analytics.pdf` и `ensure_connectivity` из `architecture.pdf`) [ОБЯЗАТЕЛЬНОЕ ТРЕБОВАНИЕ]:**
-    - В лабиринте должно быть **не менее двух рёберно-непересекающихся маршрутов** от общего `start_pos` к `exit_pos`.
+    - В лабиринте один выход (`exit_pos`) и **не менее двух рёберно-непересекающихся маршрутов** от общего `start_pos` к нему (маршруты могут проходить через одни и те же клетки, но не делят ни одного прохода между клетками).
     - Алгоритм `MazeGenerator`: сначала строится связный остовный лабиринт, затем добавляются дополнительные проходы (`loop_factor = 0.10` от числа клеток в `MatchConfig`), далее `ensure_multiple_routes()` поочерёдно убирает по одному ребру кратчайшего пути и проверяет достижимость выхода через BFS; при обнаружении моста добавляет обходные проходы вдоль пути в пределах лимита попыток (с детерминированным запасным вариантом).
     - Результат полностью детерминирован по `seed`; `exit_pos` размещается далеко от `start_pos` (противоположный угол / не ближе заданной доли диагонали).
     - Тестирование: >= 200 разных `seed` на каждый уровень (100% связность и 2+ маршрута, детерминизм) + скрипт `tools/maze_stats.py` (шаги `3.2`, `3.2а`).
@@ -579,6 +579,20 @@ maze-clash/
 20. **`[ДОПУЩЕНИЕ №20]` Формат ответа `POST /api/auth/register` и единый формат ошибок REST:**
     - `POST /api/auth/register` возвращает `201 Created` с `UserDTO` (`{id, username, role, status}`) без выдачи JWT, так как по `UC-01` после регистрации пользователь переходит ко входу (`UC-02`).
     - Все ошибки REST API (включая `422` Pydantic) приводятся к единому формату `{"error": {"code": ..., "message": ...}}` без поля `input`, стек-трейсов и деталей БД.
+
+21. **`[ДОПУЩЕНИЕ №21]` Формат `CellDTO` и пометка выхода в тумане войны (Шаг 3.1):**
+    - `CellDTO` содержит координаты `x, y`, четыре булевых признака стен (`wall_up`, `wall_down`, `wall_left`, `wall_right` — без поля `walls`) и флаг `is_exit: bool = False`.
+    - Отдельное поле `exit_position` в `MatchStateDTO` отсутствует: игрок узнаёт о выходе только когда клетка с `is_exit=True` попадает в его `visible_cells` или `discovered_cells`.
+
+22. **`[ДОПУЩЕНИЕ №22]` Переопределение размеров лабиринта в `Settings` и строгие контракты `MatchStateDTO` / `MoveCommandDTO` / `TurnResult` (Шаг 3.1):**
+    - `Settings` поддерживает `match_easy_size=12`, `match_medium_size=16`, `match_hard_size=20` и `float`-таймауты (`match_turn_timeout_sec=15.0`, `match_reconnect_timeout_sec=30.0`) для ускоренных тестовых конфигураций; `MatchConfig.from_settings()` формирует `sizes_by_level` без хардкода в других модулях.
+    - `MoveCommandDTO` в движке принимает только `direction: Direction` (`extra="forbid"`; пропуск отдельной командой не передаётся и фиксируется только по истечении таймера); WS-шлюз на шаге 4.2 принимает `{match_id, direction}` по табл. 4 и проверяет совпадение `match_id` с активным матчем игрока (иначе `error` с кодом `NOT_IN_MATCH`).
+    - `MatchStateDTO` использует имена полей `position` и `opponent_pos` по рис. 5 `architecture.pdf`; `turn_deadline_utc` требует timezone-aware `datetime` и нормализуется к `UTC`; `TurnResult` является внутренним неизменяемым объектом движка и наружу не передаётся.
+
+23. **`[ДОПУЩЕНИЕ №23]` Персональный исход `PlayerOutcome` и выравнивание `IMatchNotifier` по табл. 4 (Шаг 3.1):**
+    - В `game_engine` введён `PlayerOutcome` (`WIN`, `LOSS`, `DRAW`, `TECH_WIN`, `TECH_LOSS`, `ABORTED`) и чистая функция `to_player_outcome(outcome, player_id, winner_id)` для преобразования доменного `MatchOutcome` в исход с точки зрения конкретного получателя.
+    - `IMatchNotifier.send_match_finished(user_id, match_id, outcome, points_delta)` передаёт каждому игроку его персональные `outcome: PlayerOutcome` и `points_delta: int` без `winner_id` (согласно табл. 4; `winner_id` остаётся только в `IMatchLifecycleHandler.on_match_finished`).
+    - `send_turn_accepted(user_id, match_id)` и `send_player_disconnected(user_id, match_id, reconnect_deadline_utc)` приведены к полям табл. 4 (детали зафиксированы в `docs/WS_CONTRACT.md`).
 
 ---
 

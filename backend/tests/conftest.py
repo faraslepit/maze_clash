@@ -9,6 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.db.session import get_async_engine, get_session_maker
 from app.infrastructure.redis.client import create_redis_client
+from app.modules.game_engine.config import MatchConfig
+
+
+@pytest.fixture
+def fast_match_config() -> MatchConfig:
+    """Provide a MatchConfig with accelerated timers for unit/integration tests."""
+    return MatchConfig.with_fast_timers(turn_timeout_sec=0.05, reconnect_timeout_sec=0.1)
 
 
 @pytest.fixture

@@ -22,11 +22,14 @@ class Settings(BaseSettings):
     admin_username: str | None = None
     admin_password: str | None = None
 
-    match_turn_timeout_sec: int = 15
-    match_reconnect_timeout_sec: int = 30
+    match_turn_timeout_sec: float = 15.0
+    match_reconnect_timeout_sec: float = 30.0
     match_vision_radius: int = 2
     match_loop_factor: float = 0.10
     match_max_consecutive_skips: int = 10
+    match_easy_size: int = 12
+    match_medium_size: int = 16
+    match_hard_size: int = 20
 
 
 @lru_cache
