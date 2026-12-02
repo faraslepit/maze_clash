@@ -8,6 +8,7 @@ from app.modules.game_engine.dto import (
     TurnResult,
     to_player_outcome,
 )
+from app.modules.game_engine.maze import MazeGenerator, MazeGrid
 from app.modules.game_engine.ports import IMatchLifecycleHandler, IMatchNotifier
 
 __all__ = [
@@ -17,6 +18,8 @@ __all__ = [
     "IMatchNotifier",
     "MatchConfig",
     "MatchStateDTO",
+    "MazeGenerator",
+    "MazeGrid",
     "MoveCommandDTO",
     "PlayerOutcome",
     "Position",
