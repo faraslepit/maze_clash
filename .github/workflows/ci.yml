@@ -38,6 +38,8 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://maze:maze@localhost:5432/maze_clash
       REDIS_URL: redis://localhost:6379/0
       JWT_SECRET_KEY: ci-test-secret-key-not-for-production
+      ADMIN_USERNAME: ci_admin_CHANGE_ME
+      ADMIN_PASSWORD: ci_admin_password_CHANGE_ME
 
     steps:
       - name: Checkout repository

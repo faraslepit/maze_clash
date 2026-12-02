@@ -19,8 +19,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
 
-    admin_username: str = "admin"
-    admin_password: str = "ChangeMeAdmin123!"
+    admin_username: str | None = None
+    admin_password: str | None = None
 
     match_turn_timeout_sec: int = 15
     match_reconnect_timeout_sec: int = 30

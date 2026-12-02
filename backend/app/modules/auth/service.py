@@ -21,6 +21,21 @@ _INVALID_CREDENTIALS_MSG = "Неверный логин или пароль"
 logger = structlog.get_logger(__name__)
 
 
+def validate_username(username: str) -> None:
+    """Validate username format (3..32 ASCII letters, digits, underscore)."""
+    if not _USERNAME_RE.fullmatch(username):
+        raise ValidationError(
+            "Логин должен содержать от 3 до 32 символов: "
+            "латинские буквы, цифры и знак подчёркивания"
+        )
+
+
+def validate_password(password: str) -> None:
+    """Validate password length (8..128 characters)."""
+    if not (8 <= len(password) <= 128):
+        raise ValidationError("Пароль должен содержать от 8 до 128 символов")
+
+
 class AuthService:
     """Application service for user registration and authentication (UC-01, UC-02)."""
 
@@ -35,13 +50,8 @@ class AuthService:
 
     async def register(self, dto: RegisterDTO) -> UserDTO:
         """Validate input, enforce PLAYER/ACTIVE, hash password with Argon2id and persist."""
-        if not _USERNAME_RE.fullmatch(dto.username):
-            raise ValidationError(
-                "Логин должен содержать от 3 до 32 символов: "
-                "латинские буквы, цифры и знак подчёркивания"
-            )
-        if not (8 <= len(dto.password) <= 128):
-            raise ValidationError("Пароль должен содержать от 8 до 128 символов")
+        validate_username(dto.username)
+        validate_password(dto.password)
         if dto.password != dto.password_confirm:
             raise ValidationError("Пароль и повтор пароля не совпадают")
 
