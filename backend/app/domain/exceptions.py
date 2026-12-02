@@ -24,3 +24,11 @@ class InvalidStateTransitionError(DomainError):
 
 class UnauthorizedError(DomainError):
     """Raised when authentication credentials or tokens are missing or invalid."""
+
+
+class AuthenticationError(UnauthorizedError):
+    """Raised when login credentials are invalid."""
+
+
+class AccountBlockedError(ForbiddenError):
+    """Raised when a blocked account attempts to authenticate."""
