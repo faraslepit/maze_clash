@@ -34,13 +34,13 @@ def test_match_config_defaults_and_sizes() -> None:
     assert cfg.loop_factor == pytest.approx(0.10)
     assert cfg.max_consecutive_skips == 10
     assert cfg.sizes_by_level == {
-        DifficultyLevel.EASY: (12, 12),
-        DifficultyLevel.MEDIUM: (16, 16),
-        DifficultyLevel.HARD: (20, 20),
+        DifficultyLevel.EASY: (14, 14),
+        DifficultyLevel.MEDIUM: (19, 19),
+        DifficultyLevel.HARD: (24, 24),
     }
-    assert cfg.size_for(DifficultyLevel.EASY) == (12, 12)
-    assert cfg.size_for(DifficultyLevel.MEDIUM) == (16, 16)
-    assert cfg.size_for(DifficultyLevel.HARD) == (20, 20)
+    assert cfg.size_for(DifficultyLevel.EASY) == (14, 14)
+    assert cfg.size_for(DifficultyLevel.MEDIUM) == (19, 19)
+    assert cfg.size_for(DifficultyLevel.HARD) == (24, 24)
 
 
 def test_match_config_from_settings_env_override(monkeypatch: pytest.MonkeyPatch) -> None:

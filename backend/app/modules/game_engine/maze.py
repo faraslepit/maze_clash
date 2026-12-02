@@ -410,6 +410,7 @@ class MazeGenerator:
 
     def __init__(self, config: MatchConfig | None = None) -> None:
         self._config = config or MatchConfig()
+        self.last_used_fallback: bool = False
 
     def generate(
         self,
@@ -489,6 +490,7 @@ class MazeGenerator:
                 adj, start_idx, exit_idx
             )
             if has_two:
+                self.last_used_fallback = False
                 if not modified:
                     return grid
                 return MazeGrid(
@@ -515,6 +517,7 @@ class MazeGenerator:
             modified = True
 
         self._apply_deterministic_fallback_routes(maze, grid.start_pos, grid.exit_pos)
+        self.last_used_fallback = True
         return MazeGrid(
             width=grid.width,
             height=grid.height,
@@ -606,8 +609,9 @@ class MazeGenerator:
             return Position(x=width - 1 - start_pos.x, y=height - 1 - start_pos.y)
 
         candidates.sort()
-        top_pool = candidates[: min(3, len(candidates))]
-        _, ey, ex = rng.choice(top_pool)
+        max_bfs_neg = candidates[0][0]
+        farthest_pool = [c for c in candidates if c[0] == max_bfs_neg]
+        _, ey, ex = rng.choice(farthest_pool)
         return Position(x=ex, y=ey)
 
     def _pick_bypass_wall(

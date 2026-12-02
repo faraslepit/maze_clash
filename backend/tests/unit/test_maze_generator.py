@@ -164,9 +164,9 @@ def test_sizes_taken_from_match_config_standard_and_custom() -> None:
     gen = MazeGenerator()
 
     expected_defaults = {
-        DifficultyLevel.EASY: (12, 12),
-        DifficultyLevel.MEDIUM: (16, 16),
-        DifficultyLevel.HARD: (20, 20),
+        DifficultyLevel.EASY: (14, 14),
+        DifficultyLevel.MEDIUM: (19, 19),
+        DifficultyLevel.HARD: (24, 24),
     }
     for level, (ew, eh) in expected_defaults.items():
         grid = gen.generate(level=level, seed=7, config=default_cfg)
@@ -397,5 +397,5 @@ def test_hard_maze_generation_performance_soft_limit() -> None:
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     avg_ms = elapsed_ms / 50.0
 
-    # Target is < 20 ms per 20x20 maze; keep a generous soft cap (50 ms avg) to avoid CI flakes
+    # Target is < 20 ms per 24x24 maze; keep a generous soft cap (50 ms avg) to avoid CI flakes
     assert avg_ms < 50.0

@@ -27,9 +27,9 @@ class Settings(BaseSettings):
     match_vision_radius: int = 2
     match_loop_factor: float = 0.10
     match_max_consecutive_skips: int = 10
-    match_easy_size: int = 12
-    match_medium_size: int = 16
-    match_hard_size: int = 20
+    match_easy_size: int = 14
+    match_medium_size: int = 19
+    match_hard_size: int = 24
 
 
 @lru_cache

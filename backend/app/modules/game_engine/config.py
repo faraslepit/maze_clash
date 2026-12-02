@@ -4,9 +4,9 @@ from app.core.config import Settings, get_settings
 from app.domain.enums import DifficultyLevel
 
 DEFAULT_SIZES_BY_LEVEL: dict[DifficultyLevel, tuple[int, int]] = {
-    DifficultyLevel.EASY: (12, 12),
-    DifficultyLevel.MEDIUM: (16, 16),
-    DifficultyLevel.HARD: (20, 20),
+    DifficultyLevel.EASY: (14, 14),
+    DifficultyLevel.MEDIUM: (19, 19),
+    DifficultyLevel.HARD: (24, 24),
 }
 
 
