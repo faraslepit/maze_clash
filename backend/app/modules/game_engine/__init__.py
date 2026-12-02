@@ -11,6 +11,7 @@ from app.modules.game_engine.dto import (
 from app.modules.game_engine.fog_of_war import FogOfWarService, MatchMeta, PlayerMatchState
 from app.modules.game_engine.maze import MazeGenerator, MazeGrid
 from app.modules.game_engine.ports import IMatchLifecycleHandler, IMatchNotifier
+from app.modules.game_engine.turn_resolver import SkipCounters, TurnResolver
 
 __all__ = [
     "DEFAULT_SIZES_BY_LEVEL",
@@ -27,6 +28,8 @@ __all__ = [
     "PlayerMatchState",
     "PlayerOutcome",
     "Position",
+    "SkipCounters",
+    "TurnResolver",
     "TurnResult",
     "to_player_outcome",
 ]

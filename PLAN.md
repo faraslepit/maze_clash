@@ -342,7 +342,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_fog_of_war.py -q`
   - **Критерий готовности:** Ни один тест не находит утечки координат соперника, `seed` или клеток вне зоны видимости/памяти.
 
-- [ ] **Шаг 3.4. `TurnResolver` (одновременное разрешение ходов, пропуски и определение исхода)**
+- [x] **Шаг 3.4. `TurnResolver` (одновременное разрешение ходов, пропуски и определение исхода)**
   - **Цель:** Реализовать чистую функцию одновременного применения ходов обоих игроков: движение, упор в стену/границу оставляет на месте и считается состоявшимся (`Д-03`), игроки не блокируют друг друга (`Д-04`), пропуск сохраняет позицию (`UC-07`), определение исходов `WIN` / `DRAW` (`Д-06`) и автозавершение `ABORTED` при достижении `max_consecutive_skips` подряд обоими игроками (`[ДОПУЩЕНИЕ №2]`).
   - **Файлы:** `backend/app/modules/game_engine/turn_resolver.py`, `backend/tests/unit/test_turn_resolver.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-3`, `ФТ-4`, `ФТ-6`, `UC-06`, `UC-07`, `UC-10`, `АД-2`, `АД-4`, `СЦ-04`, `СЦ-05`, `СЦ-07`, `architecture.pdf` 3.1.4 (рис. 4: `TurnResolver`).
@@ -612,6 +612,12 @@ maze-clash/
 27. **`[ДОПУЩЕНИЕ №27]` Параметризация метаданных `MatchMeta` и разделение `reveal()` / `build_state()` в `FogOfWarService` (Шаг 3.3):**
     - Для передачи `match_id`, `turn_number`, `turn_deadline_utc`, `status` и `waiting_for_opponent` без связывания `FogOfWarService` с `MatchSession` введён неизменяемый объект `MatchMeta`.
     - `reveal(player_state, maze)` и `build_state(..., include_discovered=False)` выполняются за `O(R²)` (с детерминированным порядком клеток по `(y, x)`); `discovered_cells` формируется только при `include_discovered=True` (`match.started` и `player.reconnected` по `[ДОПУЩЕНИЕ №4]`).
+
+28. **`[ДОПУЩЕНИЕ №28]` Точные правила `TurnResolver`, счётчики пропусков и приоритет исходов (Шаг 3.4):**
+    - `TurnResolver.apply_moves(maze, p1_state, p2_state, moves, skip_counters, *, turn_number=1, config=None) -> TurnResult` не мутирует входные `PlayerMatchState` и словари; `skip_counters` принимается как неизменяемый `SkipCounters` или `Mapping[UUID, int]` (отсутствующие ключи в `moves` трактуются как пропуск, в `skip_counters` — как `0`).
+    - Каждый пропуск увеличивает счётчик пропусков подряд игрока (`p1_consecutive_skips` / `p2_consecutive_skips`) на `1`; любой реальный ход (`Direction`, включая упор в стену или границу по `Д-03`) сбрасывает счётчик этого игрока в `0`.
+    - `both_consecutive_skips = min(p1_consecutive_skips, p2_consecutive_skips)` — число тактов подряд, когда оба игрока пропускали ход одновременно. Исход `ABORTED` (`winner_id=None`, `0/0` очков) наступает при `p1_consecutive_skips >= max_consecutive_skips and p2_consecutive_skips >= max_consecutive_skips`; реальный ход хотя бы одного игрока сбрасывает `both_consecutive_skips` в `0` и предотвращает `ABORTED`.
+    - Приоритет исходов: достижение выхода (`DRAW` при одновременном достижении по `Д-06`, иначе `WIN` первому достигшему) проверяется строго раньше `ABORTED`; при совпадении условий в одном такте победа/ничья имеет приоритет над `ABORTED`.
 
 ---
 
