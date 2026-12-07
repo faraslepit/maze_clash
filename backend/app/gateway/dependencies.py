@@ -2,12 +2,13 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from typing import Annotated, Any
 from uuid import UUID
 
+import structlog
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.security import decode_access_token
-from app.domain.entities import User
+from app.domain.entities import Match, User
 from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus, UserRole
 from app.domain.exceptions import (
     AccountBlockedError,
@@ -16,7 +17,10 @@ from app.domain.exceptions import (
 )
 from app.domain.repositories import IUserRepository
 from app.gateway.ws_manager import WebSocketConnectionManager
-from app.infrastructure.db.repositories import SQLAlchemyUserRepository
+from app.infrastructure.db.repositories import (
+    SQLAlchemyMatchRepository,
+    SQLAlchemyUserRepository,
+)
 from app.infrastructure.db.session import get_async_engine, get_session_maker
 from app.modules.auth.service import AuthService
 from app.modules.game_engine.manager import GameSessionManager
@@ -26,6 +30,7 @@ from app.modules.matchmaking.ports import IMatchStarter
 from app.modules.matchmaking.service import PairPlayersUnavailableError
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+logger = structlog.get_logger(__name__)
 
 
 async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -95,10 +100,11 @@ def require_roles(
     return _guard
 
 
-class NoopMatchLifecycleHandler(IMatchLifecycleHandler):
-    """Temporary no-op lifecycle handler for Step 4.2 (DB persistence in 4.3, rating in 5.1)."""
+class DatabaseMatchLifecycleHandler(IMatchLifecycleHandler):
+    """Persists match start and RUNNING<->PAUSED transitions outside turn ticks (Assumption 5)."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_maker: async_sessionmaker[AsyncSession]) -> None:
+        self._session_maker = session_maker
         self._match_players: dict[UUID, tuple[UUID, UUID]] = {}
 
     async def on_match_started(
@@ -110,9 +116,41 @@ class NoopMatchLifecycleHandler(IMatchLifecycleHandler):
         seed: int,
     ) -> None:
         self._match_players[match_id] = (player1_id, player2_id)
+        match = Match(
+            id=match_id,
+            player1_id=player1_id,
+            player2_id=player2_id,
+            level=level,
+            status=MatchStatus.RUNNING,
+            seed=seed,
+            p1_points=0,
+            p2_points=0,
+        )
+        try:
+            async with self._session_maker() as session:
+                repo = SQLAlchemyMatchRepository(session)
+                await repo.create_match(match)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "match_start_db_error",
+                match_id=str(match_id),
+                exc_type=type(exc).__name__,
+            )
 
     async def on_match_status_changed(self, match_id: UUID, status: MatchStatus) -> None:
-        return None
+        try:
+            async with self._session_maker() as session:
+                repo = SQLAlchemyMatchRepository(session)
+                await repo.update_status(match_id, status)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "match_status_db_error",
+                match_id=str(match_id),
+                status=status.value,
+                exc_type=type(exc).__name__,
+            )
 
     async def on_match_finished(
         self,
@@ -120,6 +158,7 @@ class NoopMatchLifecycleHandler(IMatchLifecycleHandler):
         outcome: MatchOutcome,
         winner_id: UUID | None,
     ) -> Mapping[UUID, int]:
+        # Temporary 0/0 stub until Step 5.1 wires RatingService.finalize_match
         players = self._match_players.pop(match_id, None)
         if players is None:
             return {}

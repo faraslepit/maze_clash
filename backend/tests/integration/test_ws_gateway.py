@@ -151,11 +151,21 @@ async def _running_ws_server(**overrides: Any) -> AsyncIterator[dict[str, Any]]:
             engine = get_async_engine()
             maker = get_session_maker(engine)
             async with maker() as cleanup_session:
-                for uname in created_usernames:
-                    await cleanup_session.execute(
-                        text("DELETE FROM users WHERE lower(username) = :uname"),
-                        {"uname": uname.lower()},
-                    )
+                lowered = [uname.lower() for uname in created_usernames]
+                await cleanup_session.execute(
+                    text(
+                        "DELETE FROM matches WHERE player1_id IN ("
+                        "  SELECT id FROM users WHERE lower(username) = ANY(:unames)"
+                        ") OR player2_id IN ("
+                        "  SELECT id FROM users WHERE lower(username) = ANY(:unames)"
+                        ")"
+                    ),
+                    {"unames": lowered},
+                )
+                await cleanup_session.execute(
+                    text("DELETE FROM users WHERE lower(username) = ANY(:unames)"),
+                    {"unames": lowered},
+                )
                 await cleanup_session.commit()
             await engine.dispose()
 

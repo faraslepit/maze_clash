@@ -386,7 +386,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/integration/test_ws_gateway.py -q`
   - **Критерий готовности:** WS-канал поднимается через FastAPI и Nginx, heartbeat детектирует обрыв быстрее 5 с, при обрыве в очереди игрок удаляется из Redis-очереди (`СЦ-03` И3).
 
-- [ ] **Шаг 4.3. Персистентность старта/паузы матча (`СД-1`) и сквозные WS-интеграционные тесты (вкл. безопасность тумана войны)**
+- [x] **Шаг 4.3. Персистентность старта/статуса матча (`СД-1`) и сквозные WS-интеграционные тесты (вкл. безопасность тумана войны)**
   - **Цель:** Подключить создание записи матча в PostgreSQL при старте (`SQLAlchemyMatchRepository.create_match`, `update_status`, `status='RUNNING'` `[ДОПУЩЕНИЕ №5]` — вне тика разрешения хода!) и покрыть полный жизненный цикл WS-матча интеграционными тестами.
   - **Файлы:** `backend/app/infrastructure/db/repositories.py` (методы `create_match`, `update_status` в `SQLAlchemyMatchRepository`), `backend/app/modules/game_engine/ports.py` / `manager.py` (вызов `on_match_started` / `on_match_status_changed`), `backend/tests/integration/test_ws_match_lifecycle.py`, `backend/tests/integration/test_fog_security_ws.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-2`–`ФТ-5`, `UC-03`–`UC-09`, `СД-1`, `СД-2`, `АД-1`–`АД-3`, `СЦ-03`–`СЦ-06`, НФТ `200 мс`, `5 с`, `15 с`, `30 с`, НФТ «Безопасность».
@@ -649,6 +649,12 @@ maze-clash/
     - `WebSocketConnectionManager` хранит одно активное соединение на `user_id` с уникальным `connection_id`: при открытии новой вкладки старый сокет закрывается с кодом `4000` (`"replaced"`), а `unregister` сверяет `connection_id`, поэтому закрытие заменённого сокета не вызывает `handle_disconnect` и не сбрасывает очередь/матч.
     - Настройки heartbeat вынесены в `Settings`: `ws_heartbeat_interval_sec = 2.0`, `ws_heartbeat_timeout_sec = 2.0`, `ws_send_timeout_sec = 2.0` (худший случай обнаружения «немого» обрыва `<= 4.0 с <= 5 с`). При переподключении игрока, у которого матч в `RUNNING` (например, замена вкладки или прямое создание матча через менеджер), отправляется `player.reconnected` со снимком состояния без сброса таймера хода, а при `PAUSED` вызывается `GameSessionManager.handle_reconnect`.
     - `MatchStarterAdapter` перед вызовом `GameSessionManager.create_match` проверяет `ws_manager.is_connected` для обоих игроков пары; при отключении одного из них выбрасывается `PairPlayersUnavailableError` (в `MatchmakingService`): отключившийся игрок не возвращается в очередь (без «зомби»), а подключённый инициатор продолжает поиск/остаётся в очереди. На шаге 4.2 `IMatchLifecycleHandler` представлен временной заглушкой `NoopMatchLifecycleHandler` (0/0 очков, персистентность в БД — шаг 4.3, начисление очков — шаг 5.1).
+
+35. **`[ДОПУЩЕНИЕ №35]` Персистентность старта/статуса матча и очистка зависших матчей при старте (Шаг 4.3):**
+    - В `SQLAlchemyMatchRepository` реализованы `create_match` (записывает `id`, `player1_id`, `player2_id`, `level`, `status='RUNNING'`, `seed`, `p1_points=0`, `p2_points=0` по табл. 2 `architecture.pdf` и `СД-1`, причём `seed` остаётся строго серверным и никогда не передаётся в WS/API), `update_status` (`RUNNING <-> PAUSED` только для ещё активных записей) и `abort_unfinished_matches`.
+    - `DatabaseMatchLifecycleHandler` открывает отдельную короткую сессию БД в `on_match_started` и `on_match_status_changed` (строго вне `asyncio.Lock` и вне тика `resolve_turn`), а ошибки БД логируются без секретов и не срывают активный матч в памяти.
+    - При старте приложения (`lifespan`) вызывается `abort_unfinished_matches()`: все строки `matches` в статусах `RUNNING`/`PAUSED` от предыдущего процесса переводятся в `status='FINISHED'`, `outcome='ABORTED'`, `winner_id=NULL`, `p1_points=0`, `p2_points=0`, `finished_at=now()`.
+    - Метод `DatabaseMatchLifecycleHandler.on_match_finished` остаётся временной заглушкой `0/0` до шага 5.1: в шаге 5.1 она будет заменена на `RatingService.finalize_match`, который должен обновлять уже созданную при старте строку `matches` (переход из `RUNNING`/`PAUSED` в `FINISHED` с `outcome`, `winner_id`, `p1_points`, `p2_points`, `finished_at` и начислением очков в одной ACID-транзакции).
 
 ---
 

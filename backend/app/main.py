@@ -21,11 +21,12 @@ from app.domain.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from app.gateway.dependencies import MatchStarterAdapter, NoopMatchLifecycleHandler
+from app.gateway.dependencies import DatabaseMatchLifecycleHandler, MatchStarterAdapter
 from app.gateway.routers.auth import router as auth_router
 from app.gateway.routers.health import router as health_router
 from app.gateway.routers.ws import router as ws_router
 from app.gateway.ws_manager import WebSocketConnectionManager
+from app.infrastructure.db.repositories import SQLAlchemyMatchRepository
 from app.infrastructure.db.session import get_async_engine, get_session_maker
 from app.infrastructure.redis.adapters import RedisCacheAndQueueAdapter
 from app.infrastructure.redis.client import create_redis_client
@@ -66,6 +67,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     engine = get_async_engine()
     session_maker = get_session_maker(engine)
+
+    try:
+        async with session_maker() as startup_session:
+            aborted_count = await SQLAlchemyMatchRepository(
+                startup_session
+            ).abort_unfinished_matches()
+            await startup_session.commit()
+            if aborted_count > 0:
+                logger.info("stale_matches_aborted_on_startup", count=aborted_count)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("startup_abort_matches_failed", exc_type=type(exc).__name__)
+
     redis_client = create_redis_client(settings.redis_url)
 
     ws_manager = WebSocketConnectionManager(
@@ -73,7 +86,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         heartbeat_timeout_sec=settings.ws_heartbeat_timeout_sec,
         send_timeout_sec=settings.ws_send_timeout_sec,
     )
-    lifecycle_handler = NoopMatchLifecycleHandler()
+    lifecycle_handler = DatabaseMatchLifecycleHandler(session_maker)
     match_config = MatchConfig.from_settings(settings)
     game_session_manager = GameSessionManager(
         notifier=ws_manager,
