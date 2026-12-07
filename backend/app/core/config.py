@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://maze:maze@localhost:5432/maze_clash"
     redis_url: str = "redis://localhost:6379/0"
+    redis_key_prefix: str = "maze_clash"
+    redis_queue_index_ttl_sec: int = Field(default=3600, gt=0)
+    redis_test_db: int = Field(default=1, ge=0)
 
     jwt_secret_key: str = Field(..., min_length=1)
     jwt_algorithm: str = "HS256"

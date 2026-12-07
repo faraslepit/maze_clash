@@ -370,7 +370,7 @@ maze-clash/
 
 ### Итерация 4. Matchmaking Module, WebSocketConnectionManager и клиентский SPA (`ФТ-2`–`ФТ-5`, `architecture.pdf` 3.3.5 (4))
 
-- [ ] **Шаг 4.1. `RedisCacheAndQueueAdapter` и `MatchmakingService` (атомарные очереди по уровням сложности)**
+- [x] **Шаг 4.1. `RedisCacheAndQueueAdapter` и `MatchmakingService` (атомарные очереди по уровням сложности)**
   - **Цель:** Реализовать очереди матчмейкинга по уровням `easy`/`medium`/`hard` в Redis с атомарным подбором пары (Lua-скрипт для проверки/извлечения ожидающего без состояния гонки и учётом индекса «игрок в очереди»), запретом двойного входа в очередь/активный матч (`Д-10`), запретом для `BLOCKED`/`ADMIN`, отменой поиска `leave_queue` и удалением при разрыве соединения.
   - **Файлы:** `backend/app/modules/matchmaking/dto.py`, `backend/app/modules/matchmaking/ports.py`, `backend/app/modules/matchmaking/service.py`, `backend/app/infrastructure/redis/adapters.py` (часть очередей), `backend/tests/integration/test_matchmaking_concurrency.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-2`, `UC-03`, `UC-04`, `СД-1`, `АД-1`, `СЦ-03` (основной поток, А1, А2, И1–И4), `architecture.pdf` 3.1.3, 3.2.1 (`MatchmakingService`), табл. 8 (Race Condition при подборе).
@@ -627,6 +627,17 @@ maze-clash/
     - Ошибки `MatchSession` / `GameSessionManager` оформлены как `GameEngineError(DomainError)` с кодами из `[ДОПУЩЕНИЕ №4]` (`MATCH_PAUSED`, `TURN_ALREADY_SUBMITTED`, `TURN_EXPIRED`, `NOT_IN_MATCH`, `ALREADY_IN_MATCH`, `INVALID_DIRECTION`); ход в завершённый матч возвращает `NOT_IN_MATCH` (по `СЦ-04` И3), повторные внутренние события после `FINISHED` игнорируются идемпотентно.
     - При исключении в `IMatchLifecycleHandler.on_match_finished` (ситуация `СЦ-07` И1 на уровне движка) ошибка логируется без секретов, а `match.finished` всё равно доставляется обоим игрокам с `points_delta=0` (best-effort через `asyncio.gather` с тайм-аутом сокета); сбой или тайм-аут отправки одному игроку не прерывает матч и не блокирует второго.
     - При истечении 30-секундного таймера переподключения `on_reconnect_timeout(user_id)`: если второй игрок подключён — матч завершается как `TECH_WIN` оставшемуся (`СЦ-06` И1); если оба игрока отключены — `ABORTED` с `0/0` (`СЦ-06` А1, И2).
+
+31. **`[ДОПУЩЕНИЕ №31]` Структура ключей Redis, Lua-скрипты и TTL индекса очереди (Шаг 4.1):**
+    - Очереди по уровням хранятся в Redis List (`{redis_key_prefix}:mm:queue:{level}`, `RPUSH`/`LPOP` для строгого FIFO), а индекс принадлежности игрока очереди — в строковом ключе `{redis_key_prefix}:mm:player:{user_id}` со значением уровня и TTL `redis_queue_index_ttl_sec = 3600` с (1 час по умолчанию в `Settings`).
+    - **Обоснование TTL = 3600 с:** по `Д-10` жёсткого таймаута ожидания в очереди нет; 1 час с большим запасом перекрывает обычное ожидание соперника в живом WS-сеансе (секунды/минуты, а при обрыве связи heartbeat удаляет игрока через `remove`), но гарантирует автоматическую очистку «зомби»-индексов при аварийном падении процесса; Lua-скрипт подбора дополнительно отфильтровывает из списка кандидатов с истёкшим индексом.
+    - Постановка в очередь, проверка повторного входа/самоматча, извлечение ожидающего и обновление индекса выполняются одним атомарным Lua-скриптом (`EVALSHA` через `register_script`), а отмена/удаление (`leave`/`remove`) и возврат ожидавшего при сбое старта (`restore_to_front`) — отдельными атомарными Lua-скриптами.
+    - Интеграционные тесты изолированы через отдельную Redis-БД из настроек (`redis_test_db = 1`, отличная от рабочей БД `0`) и уникальный `key_prefix` на каждый тест с удалением только ключей своего префикса (без `FLUSHALL`).
+
+32. **`[ДОПУЩЕНИЕ №32]` Порты `IActiveMatchChecker` / `IMatchStarter`, DTO событий и сбой старта матча в `MatchmakingService` (Шаг 4.1):**
+    - Проверка активного матча и старт матча инвертированы через порты `IActiveMatchChecker.is_in_match(user_id) -> bool` (совпадает с `GameSessionManager.is_in_match` из шага 3.5) и `IMatchStarter.start_match(player1_id, player2_id, level)` без импорта `game_engine` или `redis` в `modules/matchmaking`.
+    - **Сбой `IMatchStarter.start_match`:** ожидавший первым игрок `p1` (если он не попал в активный матч) атомарно возвращается в начало очереди через `IQueueAdapter.restore_to_front(p1, level)`, а инициатору `p2` возвращается доменная ошибка `MatchmakingError(code="MATCH_START_FAILED", ...)`; так ни один из игроков не теряется молча и в одной очереди не остаются двое неспаренных игроков.
+    - `MatchmakingService` не выполняет рассылку по WS: `join_queue` возвращает `JoinQueueResultDTO` (событие `queue.joined` при постановке, либо статус `paired` при старте матча), а `leave_queue` возвращает `LeaveQueueResultDTO` с `queue.left` при фактическом удалении и идемпотентно `removed=False` при повторном вызове.
 
 ---
 
