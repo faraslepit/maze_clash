@@ -9,7 +9,11 @@ from app.domain.entities import User
 from app.domain.enums import DifficultyLevel, UserRole, UserStatus
 from app.modules.matchmaking.dto import EnqueueResult, EnqueueStatus, QueuePair
 from app.modules.matchmaking.ports import IActiveMatchChecker, IMatchStarter, IQueueAdapter
-from app.modules.matchmaking.service import MatchmakingError, MatchmakingService
+from app.modules.matchmaking.service import (
+    MatchmakingError,
+    MatchmakingService,
+    PairPlayersUnavailableError,
+)
 
 
 def _make_user(
@@ -241,3 +245,37 @@ async def test_structlog_contains_only_user_id_level_and_event() -> None:
         assert "event" in entry
         assert p1.username not in str(entry)
         assert p2.username not in str(entry)
+
+
+async def test_pair_players_unavailable_skips_disconnected_p1_and_keeps_p2_in_queue() -> None:
+    queue = FakeQueueAdapter()
+    checker = FakeActiveMatchChecker()
+
+    class _UnavailableStarter(IMatchStarter):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def start_match(
+            self,
+            player1_id: UUID,
+            player2_id: UUID,
+            level: DifficultyLevel,
+        ) -> None:
+            self.calls += 1
+            raise PairPlayersUnavailableError(player1_available=False, player2_available=True)
+
+    starter = _UnavailableStarter()
+    service = MatchmakingService(
+        queue_adapter=queue,
+        active_match_checker=checker,
+        match_starter=starter,
+    )
+
+    p1 = _make_user()
+    p2 = _make_user()
+    await service.join_queue(p1, "easy")
+    res = await service.join_queue(p2, "easy")
+    assert res.status == "queued"
+    assert starter.calls == 1
+    assert await queue.is_queued(p1.id) is False
+    assert await queue.is_queued(p2.id) is True

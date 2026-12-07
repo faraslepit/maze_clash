@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -7,16 +8,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decode_access_token
 from app.domain.entities import User
-from app.domain.enums import UserRole
+from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus, UserRole
 from app.domain.exceptions import (
     AccountBlockedError,
     ForbiddenError,
     UnauthorizedError,
 )
 from app.domain.repositories import IUserRepository
+from app.gateway.ws_manager import WebSocketConnectionManager
 from app.infrastructure.db.repositories import SQLAlchemyUserRepository
 from app.infrastructure.db.session import get_async_engine, get_session_maker
 from app.modules.auth.service import AuthService
+from app.modules.game_engine.manager import GameSessionManager
+from app.modules.game_engine.ports import IMatchLifecycleHandler
+from app.modules.game_engine.session import MatchSession
+from app.modules.matchmaking.ports import IMatchStarter
+from app.modules.matchmaking.service import PairPlayersUnavailableError
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -86,3 +93,61 @@ def require_roles(
         return current_user
 
     return _guard
+
+
+class NoopMatchLifecycleHandler(IMatchLifecycleHandler):
+    """Temporary no-op lifecycle handler for Step 4.2 (DB persistence in 4.3, rating in 5.1)."""
+
+    def __init__(self) -> None:
+        self._match_players: dict[UUID, tuple[UUID, UUID]] = {}
+
+    async def on_match_started(
+        self,
+        match_id: UUID,
+        player1_id: UUID,
+        player2_id: UUID,
+        level: DifficultyLevel,
+        seed: int,
+    ) -> None:
+        self._match_players[match_id] = (player1_id, player2_id)
+
+    async def on_match_status_changed(self, match_id: UUID, status: MatchStatus) -> None:
+        return None
+
+    async def on_match_finished(
+        self,
+        match_id: UUID,
+        outcome: MatchOutcome,
+        winner_id: UUID | None,
+    ) -> Mapping[UUID, int]:
+        players = self._match_players.pop(match_id, None)
+        if players is None:
+            return {}
+        return {players[0]: 0, players[1]: 0}
+
+
+class MatchStarterAdapter(IMatchStarter):
+    """Adapter bridging MatchmakingService to GameSessionManager with WS readiness checks."""
+
+    def __init__(
+        self,
+        session_manager: GameSessionManager,
+        ws_manager: WebSocketConnectionManager,
+    ) -> None:
+        self._session_manager = session_manager
+        self._ws_manager = ws_manager
+
+    async def start_match(
+        self,
+        player1_id: UUID,
+        player2_id: UUID,
+        level: DifficultyLevel,
+    ) -> MatchSession:
+        p1_connected = self._ws_manager.is_connected(player1_id)
+        p2_connected = self._ws_manager.is_connected(player2_id)
+        if not p1_connected or not p2_connected:
+            raise PairPlayersUnavailableError(
+                player1_available=p1_connected,
+                player2_available=p2_connected,
+            )
+        return await self._session_manager.create_match(player1_id, player2_id, level)

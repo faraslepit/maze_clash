@@ -31,6 +31,15 @@ class MatchmakingError(DomainError):
         self.message = message
 
 
+class PairPlayersUnavailableError(DomainError):
+    """Raised by IMatchStarter when a paired player disconnected before match creation."""
+
+    def __init__(self, *, player1_available: bool, player2_available: bool) -> None:
+        super().__init__("Paired player disconnected before match start")
+        self.player1_available = player1_available
+        self.player2_available = player2_available
+
+
 def _parse_level(level: DifficultyLevel | str) -> DifficultyLevel:
     if isinstance(level, DifficultyLevel):
         return level
@@ -86,35 +95,50 @@ class MatchmakingService:
             logger.info("queue_join_rejected", user_id=str(user.id), level=parsed_level.value)
             raise MatchmakingError("ALREADY_IN_QUEUE", "Игрок уже находится в очереди поиска")
 
-        result = await self._queue.enqueue_or_pair(user.id, parsed_level)
-        if result.status == EnqueueStatus.ALREADY_QUEUED:
-            logger.info("queue_join_rejected", user_id=str(user.id), level=parsed_level.value)
-            raise MatchmakingError("ALREADY_IN_QUEUE", "Игрок уже находится в очереди поиска")
+        while True:
+            result = await self._queue.enqueue_or_pair(user.id, parsed_level)
+            if result.status == EnqueueStatus.ALREADY_QUEUED:
+                logger.info("queue_join_rejected", user_id=str(user.id), level=parsed_level.value)
+                raise MatchmakingError("ALREADY_IN_QUEUE", "Игрок уже находится в очереди поиска")
 
-        if result.status == EnqueueStatus.QUEUED:
-            logger.info("queue_joined", user_id=str(user.id), level=parsed_level.value)
-            return JoinQueueResultDTO(
-                status="queued",
-                level=parsed_level,
-                event=QueueEventDTO(
-                    type="queue.joined",
-                    payload=QueueJoinedPayload(level=parsed_level),
-                ),
-            )
+            if result.status == EnqueueStatus.QUEUED:
+                logger.info("queue_joined", user_id=str(user.id), level=parsed_level.value)
+                return JoinQueueResultDTO(
+                    status="queued",
+                    level=parsed_level,
+                    event=QueueEventDTO(
+                        type="queue.joined",
+                        payload=QueueJoinedPayload(level=parsed_level),
+                    ),
+                )
 
-        if result.pair is None or result.pair.player1_id == result.pair.player2_id:
-            raise MatchmakingError("MATCH_START_FAILED", "Не удалось сформировать пару")
+            if result.pair is None or result.pair.player1_id == result.pair.player2_id:
+                raise MatchmakingError("MATCH_START_FAILED", "Не удалось сформировать пару")
 
-        pair = result.pair
-        try:
-            await self._match_starter.start_match(pair.player1_id, pair.player2_id, parsed_level)
-        except Exception as exc:
-            logger.error("match_start_failed", user_id=str(user.id), level=parsed_level.value)
-            await self._restore_waiting_player(pair.player1_id, parsed_level)
-            raise MatchmakingError(
-                "MATCH_START_FAILED",
-                "Не удалось запустить матч, попробуйте снова",
-            ) from exc
+            pair = result.pair
+            try:
+                await self._match_starter.start_match(
+                    pair.player1_id, pair.player2_id, parsed_level
+                )
+                break
+            except PairPlayersUnavailableError as exc:
+                if exc.player1_available:
+                    await self._restore_waiting_player(pair.player1_id, parsed_level)
+                if exc.player2_available and not exc.player1_available:
+                    logger.info("queue_pair_skipped", user_id=str(user.id), level=parsed_level.value)
+                    continue
+                logger.info("match_start_failed", user_id=str(user.id), level=parsed_level.value)
+                raise MatchmakingError(
+                    "MATCH_START_FAILED",
+                    "Не удалось запустить матч, попробуйте снова",
+                ) from exc
+            except Exception as exc:
+                logger.error("match_start_failed", user_id=str(user.id), level=parsed_level.value)
+                await self._restore_waiting_player(pair.player1_id, parsed_level)
+                raise MatchmakingError(
+                    "MATCH_START_FAILED",
+                    "Не удалось запустить матч, попробуйте снова",
+                ) from exc
 
         logger.info("queue_paired", user_id=str(user.id), level=parsed_level.value)
         return JoinQueueResultDTO(

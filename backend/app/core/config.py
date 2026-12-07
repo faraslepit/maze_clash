@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     match_medium_size: int = 19
     match_hard_size: int = 24
 
+    ws_heartbeat_interval_sec: float = Field(default=2.0, gt=0)
+    ws_heartbeat_timeout_sec: float = Field(default=2.0, gt=0)
+    ws_send_timeout_sec: float = Field(default=2.0, gt=0)
+    ws_max_message_bytes: int = Field(default=1024, gt=0)
+    ws_rate_limit_max_messages: int = Field(default=20, gt=0)
+    ws_rate_limit_window_sec: float = Field(default=1.0, gt=0)
+
 
 @lru_cache
 def get_settings() -> Settings:

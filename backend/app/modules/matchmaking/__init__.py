@@ -13,7 +13,11 @@ from app.modules.matchmaking.ports import (
     IMatchStarter,
     IQueueAdapter,
 )
-from app.modules.matchmaking.service import MatchmakingError, MatchmakingService
+from app.modules.matchmaking.service import (
+    MatchmakingError,
+    MatchmakingService,
+    PairPlayersUnavailableError,
+)
 
 __all__ = [
     "EnqueueResult",
@@ -25,6 +29,7 @@ __all__ = [
     "LeaveQueueResultDTO",
     "MatchmakingError",
     "MatchmakingService",
+    "PairPlayersUnavailableError",
     "QueueEventDTO",
     "QueueJoinedPayload",
     "QueueLeftPayload",

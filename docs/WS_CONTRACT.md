@@ -17,10 +17,12 @@
 
 ## 2. Расширения и допущения реализации (допущения №4, №21, №22)
 
-### 2.1. Дополнительные события `Server -> Client` (допущение №4)
-- `queue.joined`: `{level}` — подтверждение постановки в очередь (`СЦ-03` А1).
-- `queue.left`: `{reason}` — подтверждение отмены поиска (`СЦ-03` А2).
-- `error`: `{code, message}` — унифицированная ошибка по WebSocket (`ALREADY_IN_QUEUE`, `ALREADY_IN_MATCH`, `INVALID_LEVEL`, `USER_BLOCKED`, `MATCH_PAUSED`, `TURN_ALREADY_SUBMITTED`, `TURN_EXPIRED`, `NOT_IN_MATCH`, `INVALID_DIRECTION`, `FORBIDDEN_ROLE`).
+### 2.1. Дополнительные события (допущения №4 и шаг 4.2)
+- `queue.joined` (`Server -> Client`): `{level}` — подтверждение постановки в очередь (`СЦ-03` А1).
+- `queue.left` (`Server -> Client`): `{reason}` — подтверждение отмены поиска (`СЦ-03` А2).
+- `error` (`Server -> Client`): `{code, message}` — унифицированная ошибка по WebSocket (`ALREADY_IN_QUEUE`, `ALREADY_IN_MATCH`, `INVALID_LEVEL`, `USER_BLOCKED`, `MATCH_PAUSED`, `TURN_ALREADY_SUBMITTED`, `TURN_EXPIRED`, `NOT_IN_MATCH`, `INVALID_DIRECTION`, `FORBIDDEN_ROLE`, `INVALID_MESSAGE`, `MATCH_START_FAILED`, `RATE_LIMITED`).
+- `ping` (`Server -> Client`): `{}` — служебный heartbeat-запрос сервера (интервал `2 с` по умолчанию, шаг 4.2).
+- `pong` (`Client -> Server`): `{}` — служебный heartbeat-ответ клиента (любое валидное входящее сообщение также обновляет время последней активности; при отсутствии активности в течение `2 с` после `ping` соединение закрывается сервером с кодом `1001`, что даёт обнаружение обрыва не позднее `4 с <= 5 с`).
 
 ### 2.2. Поля `MatchStateDTO`, `CellDTO` и `turn.move`
 - По рис. 5 `architecture.pdf` в `MatchStateDTO` входят: `match_id`, `position`, `opponent_pos` (`Position | None`), `visible_cells`, `turn_deadline_utc`, `status`.
