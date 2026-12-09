@@ -396,7 +396,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/integration/test_ws_match_lifecycle.py tests/integration/test_fog_security_ws.py -q`
   - **Критерий готовности:** Полная партия по WS проходит от входа до завершения; ни один WS-пакет не содержит `seed` или скрытую часть карты; число SQL-запросов при разрешении хода строго равно 0.
 
-- [ ] **Шаг 4.4. Каркас React 18 + TypeScript SPA, `Auth & API Client`, `AuthView` и `LobbyView` (`<= 2 действий до поиска`)**
+- [x] **Шаг 4.4. Каркас React 18 + TypeScript SPA, `Auth & API Client`, `AuthView` и `LobbyView` (`<= 2 действий до поиска`)**
   - **Цель:** Создать SPA на React 18 + TypeScript: HTTP-клиент (`fetch` + подстановка JWT + обработка ошибок), роутинг по ролям (`PLAYER`/`MODERATOR` → лобби со «Старт», `ADMIN` → заглушка `/admin` до шага 5.4), `AuthView` (очистка полей пароля при ошибке формата с сохранением логина по `СЦ-01` И1) и `LobbyView` (кнопка «Старт» + выбор уровня сложности `easy`/`medium`/`hard`, не более 2 действий до запуска поиска, экран ожидания с кнопкой «Отменить поиск»).
   - **Файлы:** `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts`, `frontend/index.html`, `frontend/Dockerfile`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, `frontend/src/types/contracts.ts`, `frontend/src/api/client.ts`, `frontend/src/state/authContext.tsx`, `frontend/src/components/Navbar.tsx`, `frontend/src/components/ProtectedRoute.tsx`, `frontend/src/views/AuthView.tsx`, `frontend/src/views/LobbyView.tsx`, `frontend/src/tests/AuthView.test.tsx`, `frontend/src/tests/LobbyView.test.tsx`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-1`, `ФТ-2`, `UC-01`–`UC-03`, `СЦ-01`–`СЦ-03`, НФТ «Удобство использования» (<= 2 действий до поиска) и «Совместимость» (от `1280×720`), `architecture.pdf` 3.1.2 (SPA: `Auth & API Client`, `UI Views`).
@@ -655,6 +655,14 @@ maze-clash/
     - `DatabaseMatchLifecycleHandler` открывает отдельную короткую сессию БД в `on_match_started` и `on_match_status_changed` (строго вне `asyncio.Lock` и вне тика `resolve_turn`), а ошибки БД логируются без секретов и не срывают активный матч в памяти.
     - При старте приложения (`lifespan`) вызывается `abort_unfinished_matches()`: все строки `matches` в статусах `RUNNING`/`PAUSED` от предыдущего процесса переводятся в `status='FINISHED'`, `outcome='ABORTED'`, `winner_id=NULL`, `p1_points=0`, `p2_points=0`, `finished_at=now()`.
     - Метод `DatabaseMatchLifecycleHandler.on_match_finished` остаётся временной заглушкой `0/0` до шага 5.1: в шаге 5.1 она будет заменена на `RatingService.finalize_match`, который должен обновлять уже созданную при старте строку `matches` (переход из `RUNNING`/`PAUSED` в `FINISHED` с `outcome`, `winner_id`, `p1_points`, `p2_points`, `finished_at` и начислением очков в одной ACID-транзакции).
+
+36. **`[ДОПУЩЕНИЕ №36]` Хранение JWT в `sessionStorage` и обработка `401` в `ApiClient` (Шаг 4.4):**
+    - Для сохранения сессии при обновлении страницы (`F5` через `GET /api/auth/me` по `[ДОПУЩЕНИЕ №12]`) и одновременной изоляции в пределах вкладки браузера `access_token` хранится в `sessionStorage` (с резервным хранением в памяти JS при недоступности `sessionStorage`). Токен и пароль не выводятся в `console` и логи.
+    - При получении `401` на защищённый запрос `ApiClient` очищает токен и инициирует выход в `authContext`; для публичных `POST /api/auth/login` и `POST /api/auth/register` (`skipAuth: true`) ошибка `401` пробрасывается как `ApiError` с дословным сообщением сервера.
+
+37. **`[ДОПУЩЕНИЕ №37]` Разрез WS-клиента между шагами 4.4 и 4.5 (`queueWs.ts` vs `ws.ts`) и фиксация дизайн-системы (Шаг 4.4):**
+    - В шаге 4.4 реализован тонкий типизированный клиент очереди `QueueWsClient` (`frontend/src/api/queueWs.ts`), поддерживающий `/ws?token=<JWT>`, обязательный `ping`/`pong` heartbeat по `docs/WS_CONTRACT.md`, буферизацию отправки до открытия сокета и события `queue.join`, `queue.leave`, `queue.joined`, `queue.left`, `error`, `match.started` (переход на заглушку `MatchStubView`). В шаге 4.5 `WS Session Client` (`frontend/src/api/ws.ts`) расширит эту схему игровыми командами и событиями (`turn.move`, `turn.accepted`, `turn.state`, `player.disconnected`, `player.reconnected`, `match.finished`, реконнект и синхронизация таймера по `turn_deadline_utc`) и подключит `MatchView` + `CanvasMazeRenderer`.
+    - Дизайн-система («старая киноплёнка, уголь и сырой камень», палитра CSS-переменных, локальные шрифты `IBM Plex Sans` и `PT Mono`, PNG-тайл зерна с `--grain-opacity`/`--scratch-opacity`, правила Canvas) зафиксирована в `frontend/DESIGN.md`; игровые константы (`15 с`, `30 с`, `vision_radius = 2`, размеры `14/19/24`) и правила валидации вынесены в `frontend/src/constants/game.ts`.
 
 ---
 

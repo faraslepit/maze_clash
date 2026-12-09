@@ -1,0 +1,46 @@
+:root {
+  /* Фоновые поверхности (уголь и сырой камень) */
+  --bg-void: #0B0B0C;
+  --bg-stone: #141416;
+  --bg-charcoal: #1C1C1F;
+  --bg-hover: #252529;
+
+  /* Границы и контуры */
+  --border-subtle: #323237;
+  --border-stone: #5A5A60;
+  --border-scratch: #B8B4AC;
+
+  /* Текст (костяно-белый и пепельный) */
+  --text-bone: #ECEAE4;
+  --text-ash: #A8A49C;
+  --text-muted: #8A867E;
+
+  /* Единственный акцент интерфейса (приглушённый ржаво-красный) */
+  --accent-rust: #A63A2E;
+  --accent-rust-hover: #8C2E24;
+  --accent-rust-text: #DC6456;
+  --accent-rust-dim: #261312;
+
+  /* Цвета игроков */
+  --player-self: #ECEAE4;
+  --player-opponent: #C94D3F;
+
+  /* Слои Canvas (шаг 4.5) */
+  --canvas-fog-bg: #0B0B0C;
+  --canvas-fog-hatch: #1A1A1D;
+  --canvas-memory-bg: #161619;
+  --canvas-memory-dot: #252529;
+  --canvas-memory-wall: #6B6860;
+  --canvas-visible-bg: #232327;
+  --canvas-visible-grid: #323237;
+  --canvas-visible-frame: #8A867E;
+  --canvas-visible-wall: #C8C3B8;
+
+  /* Типографика */
+  --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "PT Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Статичные фоновые текстуры */
+  --grain-opacity: 0.05;
+  --scratch-opacity: 0.10;
+}
