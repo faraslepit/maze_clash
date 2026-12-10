@@ -33,6 +33,7 @@ from app.infrastructure.redis.client import create_redis_client
 from app.modules.game_engine.config import MatchConfig
 from app.modules.game_engine.manager import GameSessionManager
 from app.modules.matchmaking.service import MatchmakingService
+from app.modules.rating.ports import NoopLeaderboardCache
 
 logger = structlog.get_logger(__name__)
 
@@ -86,7 +87,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         heartbeat_timeout_sec=settings.ws_heartbeat_timeout_sec,
         send_timeout_sec=settings.ws_send_timeout_sec,
     )
-    lifecycle_handler = DatabaseMatchLifecycleHandler(session_maker)
+    leaderboard_cache = NoopLeaderboardCache()
+    lifecycle_handler = DatabaseMatchLifecycleHandler(
+        session_maker,
+        leaderboard_cache=leaderboard_cache,
+    )
     match_config = MatchConfig.from_settings(settings)
     game_session_manager = GameSessionManager(
         notifier=ws_manager,
@@ -117,6 +122,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.game_session_manager = game_session_manager
     application.state.queue_adapter = queue_adapter
     application.state.matchmaking_service = matchmaking_service
+    application.state.leaderboard_cache = leaderboard_cache
 
     try:
         yield

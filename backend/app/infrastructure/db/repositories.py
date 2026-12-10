@@ -13,7 +13,12 @@ from app.domain.enums import (
     UserRole,
     UserStatus,
 )
-from app.domain.exceptions import ConflictError, InvalidStateTransitionError
+from app.domain.exceptions import (
+    ConflictError,
+    InvalidStateTransitionError,
+    NotFoundError,
+    ValidationError,
+)
 from app.domain.repositories import IMatchRepository, IUserRepository
 from app.infrastructure.db.models import MatchModel, UserModel
 
@@ -77,6 +82,23 @@ class SQLAlchemyUserRepository(IUserRepository):
 
     async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
         raise NotImplementedError("Implemented in Iteration 5")
+
+    async def add_points(self, user_id: UUID, delta: int) -> int:
+        """Atomically add delta points to user's total_points and return new total."""
+        stmt = (
+            update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(total_points=UserModel.total_points + delta)
+            .returning(UserModel.total_points)
+        )
+        try:
+            result = await self._session.execute(stmt)
+        except IntegrityError as exc:
+            raise ValidationError("Resulting total_points cannot be negative") from exc
+        new_total = result.scalar_one_or_none()
+        if new_total is None:
+            raise NotFoundError(f"User {user_id} not found")
+        return int(new_total)
 
 
 class SQLAlchemyMatchRepository(IMatchRepository):
@@ -178,7 +200,56 @@ class SQLAlchemyMatchRepository(IMatchRepository):
         p1_points: int,
         p2_points: int,
     ) -> Match:
-        raise NotImplementedError("Implemented in Step 5.1")
+        """Atomically finalize match and add rating points to both players."""
+        if p1_points < 0 or p2_points < 0:
+            raise ValidationError("Awarded points cannot be negative")
+
+        try:
+            stmt = (
+                select(MatchModel)
+                .where(MatchModel.id == match_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            model = (await self._session.execute(stmt)).scalar_one_or_none()
+            if model is None:
+                raise NotFoundError(f"Match {match_id} not found")
+
+            if model.status in (MatchStatus.FINISHED.value, MatchStatus.CANCELLED.value):
+                return self._to_domain(model)
+
+            if model.status not in (MatchStatus.RUNNING.value, MatchStatus.PAUSED.value):
+                raise InvalidStateTransitionError(
+                    f"Cannot finish match from status {model.status}"
+                )
+
+            if outcome in (MatchOutcome.WIN, MatchOutcome.TECH_WIN):
+                if winner_id not in (model.player1_id, model.player2_id):
+                    raise ValidationError("winner_id must belong to match participants")
+            elif winner_id is not None:
+                raise ValidationError(f"winner_id must be None for outcome {outcome.value}")
+
+            model.status = MatchStatus.FINISHED.value
+            model.outcome = outcome.value
+            model.winner_id = winner_id
+            model.p1_points = p1_points
+            model.p2_points = p2_points
+            model.finished_at = datetime.now(UTC)
+            await self._session.flush()
+
+            user_repo = SQLAlchemyUserRepository(self._session)
+            point_updates = sorted(
+                [(model.player1_id, p1_points), (model.player2_id, p2_points)],
+                key=lambda item: item[0],
+            )
+            for user_id, delta in point_updates:
+                if delta != 0:
+                    await user_repo.add_points(user_id, delta)
+
+            return self._to_domain(model)
+        except Exception:
+            await self._session.rollback()
+            raise
 
     async def cancel_and_revert_points(
         self,

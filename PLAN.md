@@ -418,7 +418,7 @@ maze-clash/
 
 > **Порядок требований:** сначала `ФТ-6` (финализация очков), `ФТ-7` (лидерборд), `ФТ-8` + `ФТ-9` (жалобы и модерация), `ФТ-10` (панель администратора), затем **`ФТ-11` (история партий) — последним функциональным шагом**, и финально нагрузочное тестирование 100+ матчей и прогон CI.
 
-- [ ] **Шаг 5.1. Транзакционная финализация матча и начисление очков (`ФТ-6`, `UC-10`, `СЦ-07`)**
+- [x] **Шаг 5.1. Транзакционная финализация матча и начисление очков (`ФТ-6`, `UC-10`, `СЦ-07`)**
   - **Цель:** Реализовать `SQLAlchemyMatchRepository.save_with_points` (единая ACID-транзакция: обновление строки `matches` в `FINISHED`, запись `outcome`, `winner_id`, `p1_points`, `p2_points`, `finished_at` + атомарное прибавление очков к `users.total_points`, защита от двойного начисления через проверку предыдущего статуса) и `RatingService.finalize_match` (+3/0 победа, +1/+1 ничья, +3/0 техпобеда, 0/0 прерван; `АД-4`; опциональный порт `ILeaderboardCache` с no-op по умолчанию до подключения Redis-кэша в шаге 5.2), подключив его как `IMatchLifecycleHandler` к `GameSessionManager`.
   - **Файлы:** `backend/app/modules/rating/dto.py`, `backend/app/modules/rating/ports.py`, `backend/app/modules/rating/service.py`, `backend/app/infrastructure/db/repositories.py` (`save_with_points` в `SQLAlchemyMatchRepository`, `add_points` в `SQLAlchemyUserRepository`), `backend/app/main.py`, `backend/tests/unit/test_rating_and_moderation_unit.py`, `backend/tests/integration/test_rating_leaderboard_api.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-6`, `UC-10`, `АД-4`, `ДС-1`, `СЦ-07` (вкл. И1 откат при сбое), `architecture.pdf` 3.2.1–3.2.2 (`RatingService`, `IMatchRepository`).
@@ -675,6 +675,10 @@ maze-clash/
 40. **`[ДОПУЩЕНИЕ №40]` Мок Canvas API в тестах `jsdom`, канонический хеш стен и подмножества шрифтов (Шаг 4.5):**
     - В Vitest (`jsdom`) отсутствует нативный `CanvasRenderingContext2D`; без установки нативных пакетов (`node-canvas`) в `setup.ts` и `CanvasMaze.test.tsx` используется детерминированный mock-контекст и mock `offscreenCanvas`.
     - Смещение промежуточных вершин «живых» стен (`<= 1.5 px`) вычисляется по каноническому ребру сетки `(orientation, ex, ey)` (`canonicalEdge`), чтобы смежные клетки рисовали общую стену одинаково без расхождения; локальные `@fontsource`-импорты ограничены подмножествами `cyrillic` и `latin` (`8` начертаний вместо `22`).
+
+41. **`[ДОПУЩЕНИЕ №41]` Блокирующая идемпотентность `save_with_points`, порядок блокировок и колбэк коммита в `RatingService` (Шаг 5.1):**
+    - Для гарантии ACID-атомарности и защиты от двойного начисления при конкурентных вызовах `SQLAlchemyMatchRepository.save_with_points` выполняет `SELECT ... FOR UPDATE` (с `populate_existing=True`), проверяет статус (`RUNNING`/`PAUSED` → `FINISHED`, при `FINISHED`/`CANCELLED` возвращает текущую запись без изменения `users.total_points`) и обновляет `users.total_points` через `SQLAlchemyUserRepository.add_points` в детерминированном порядке `user_id` (для исключения взаимоблокировок).
+    - `RatingService` принимает опциональный колбэк `commit: Callable[[], Awaitable[None]] | None` (в `DatabaseMatchLifecycleHandler.on_match_finished` передаётся `session.commit`), что позволяет вызывать `await self._leaderboard_cache.invalidate()` строго **после** успешного коммита транзакции без импорта `sqlalchemy` в `app/modules/rating`. При `CANCELLED` возвращается `{player1_id: 0, player2_id: 0}` без побочных эффектов.
 
 ---
 

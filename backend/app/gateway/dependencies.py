@@ -28,6 +28,8 @@ from app.modules.game_engine.ports import IMatchLifecycleHandler
 from app.modules.game_engine.session import MatchSession
 from app.modules.matchmaking.ports import IMatchStarter
 from app.modules.matchmaking.service import PairPlayersUnavailableError
+from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
+from app.modules.rating.service import RatingService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 logger = structlog.get_logger(__name__)
@@ -101,11 +103,15 @@ def require_roles(
 
 
 class DatabaseMatchLifecycleHandler(IMatchLifecycleHandler):
-    """Persists match start and RUNNING<->PAUSED transitions outside turn ticks (Assumption 5)."""
+    """Persists match start, status transitions, and finalization outside turn ticks (Assumption 5)."""
 
-    def __init__(self, session_maker: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_maker: async_sessionmaker[AsyncSession],
+        leaderboard_cache: ILeaderboardCache | None = None,
+    ) -> None:
         self._session_maker = session_maker
-        self._match_players: dict[UUID, tuple[UUID, UUID]] = {}
+        self._leaderboard_cache = leaderboard_cache or NoopLeaderboardCache()
 
     async def on_match_started(
         self,
@@ -115,7 +121,6 @@ class DatabaseMatchLifecycleHandler(IMatchLifecycleHandler):
         level: DifficultyLevel,
         seed: int,
     ) -> None:
-        self._match_players[match_id] = (player1_id, player2_id)
         match = Match(
             id=match_id,
             player1_id=player1_id,
@@ -158,11 +163,14 @@ class DatabaseMatchLifecycleHandler(IMatchLifecycleHandler):
         outcome: MatchOutcome,
         winner_id: UUID | None,
     ) -> Mapping[UUID, int]:
-        # Temporary 0/0 stub until Step 5.1 wires RatingService.finalize_match
-        players = self._match_players.pop(match_id, None)
-        if players is None:
-            return {}
-        return {players[0]: 0, players[1]: 0}
+        async with self._session_maker() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            rating_service = RatingService(
+                match_repo=match_repo,
+                leaderboard_cache=self._leaderboard_cache,
+                commit=session.commit,
+            )
+            return await rating_service.finalize_match(match_id, outcome, winner_id)
 
 
 class MatchStarterAdapter(IMatchStarter):

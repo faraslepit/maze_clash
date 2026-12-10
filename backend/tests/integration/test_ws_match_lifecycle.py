@@ -339,7 +339,7 @@ async def test_winning_move_sends_turn_state_strictly_before_match_finished() ->
             assert p1_fin["payload"] == {
                 "match_id": match_id,
                 "outcome": PlayerOutcome.WIN.value,
-                "points_delta": 0,
+                "points_delta": 3,
             }
             assert p2_fin["payload"] == {
                 "match_id": match_id,
@@ -534,10 +534,10 @@ async def test_reconnect_timeout_sends_tech_win_and_tech_loss() -> None:
             assert fin["payload"] == {
                 "match_id": match_id,
                 "outcome": PlayerOutcome.TECH_WIN.value,
-                "points_delta": 0,
+                "points_delta": 3,
             }
 
-        assert (p2.id, PlayerOutcome.TECH_WIN, 0) in recorded_finished
+        assert (p2.id, PlayerOutcome.TECH_WIN, 3) in recorded_finished
         assert (p1.id, PlayerOutcome.TECH_LOSS, 0) in recorded_finished
         assert not app.state.game_session_manager.is_in_match(p1.id)
         assert not app.state.game_session_manager.is_in_match(p2.id)
