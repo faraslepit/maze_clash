@@ -888,6 +888,192 @@ body::before {
   color: var(--text-ash);
 }
 
+/* Модалка жалобы и экран модерации (шаг 5.3) */
+.match-result__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background-color: rgba(11, 11, 12, 0.88);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 24px;
+}
+
+.modal-card__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.modal-card__meta {
+  font-size: 12px;
+  color: var(--text-ash);
+}
+
+.modal-alert {
+  margin-bottom: 14px;
+}
+
+.complaint-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field__textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  resize: vertical;
+  background-color: var(--bg-void);
+  border: 1px solid var(--border-stone);
+  border-radius: 2px;
+  color: var(--text-bone);
+  font-family: var(--font-ui);
+  font-size: 14px;
+}
+
+.field__textarea:focus {
+  outline: none;
+  border-color: var(--border-scratch);
+}
+
+.modal-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.moderation-panel {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.moderation-panel .view-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.moderation-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.moderation-alert {
+  margin-bottom: 16px;
+}
+
+.moderation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.moderation-card {
+  padding: 16px;
+  background-color: var(--bg-charcoal);
+  border: 1px solid var(--border-stone);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.moderation-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.moderation-card__users {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--text-bone);
+}
+
+.moderation-card__arrow {
+  font-size: 13px;
+  color: var(--text-ash);
+}
+
+.moderation-card__accused {
+  color: var(--accent-rust-text);
+}
+
+.moderation-card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-ash);
+}
+
+.moderation-card__reason {
+  margin: 0;
+  padding: 10px 12px;
+  background-color: var(--bg-void);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  font-size: 14px;
+  color: var(--text-bone);
+  white-space: pre-wrap;
+}
+
+.moderation-card__resolve {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.moderation-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.moderation-card__hint {
+  font-size: 13px;
+  color: var(--text-ash);
+  margin-right: auto;
+}
+
+.btn--danger {
+  background-color: var(--bg-charcoal);
+  border-color: var(--accent-rust);
+  color: var(--accent-rust-text);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background-color: var(--accent-rust-dim);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .navbar__link,
   .tab-btn,

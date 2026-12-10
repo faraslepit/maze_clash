@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CanvasMaze } from '../canvas/CanvasMaze';
+import { ComplaintModal } from '../components/ComplaintModal';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import {
   AlertIcon,
@@ -109,6 +110,13 @@ export function MatchView() {
   );
 
   const prevStatusRef = useRef(state?.status ?? null);
+  const [isComplaintOpen, setIsComplaintOpen] = useState(false);
+  const [complaintSubmitted, setComplaintSubmitted] = useState(false);
+
+  useEffect(() => {
+    setIsComplaintOpen(false);
+    setComplaintSubmitted(false);
+  }, [activeMatch?.matchId]);
 
   useEffect(() => {
     if (!state) {
@@ -372,9 +380,19 @@ export function MatchView() {
                   : finishedResult.points_delta}
               </strong>
             </div>
-            <button type="button" className="btn btn--primary btn--full" onClick={exitMatchView}>
-              В лобби
-            </button>
+            <div className="match-result__actions">
+              <button type="button" className="btn btn--primary btn--full" onClick={exitMatchView}>
+                В лобби
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--full"
+                disabled={complaintSubmitted}
+                onClick={() => setIsComplaintOpen(true)}
+              >
+                {complaintSubmitted ? 'Жалоба отправлена' : 'Пожаловаться'}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="panel match-card">
@@ -437,6 +455,16 @@ export function MatchView() {
           </div>
         </div>
       </aside>
+
+      <ComplaintModal
+        matchId={activeMatch.matchId}
+        isOpen={isComplaintOpen}
+        onClose={() => setIsComplaintOpen(false)}
+        onSubmitted={() => {
+          setComplaintSubmitted(true);
+          setIsComplaintOpen(false);
+        }}
+      />
     </section>
   );
 }

@@ -434,7 +434,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/integration/test_rating_leaderboard_api.py -q && cd ../frontend && npm test -- --run src/tests/LeaderboardView.test.tsx`
   - **Критерий готовности:** Лидерборд показывает корректные места и обновляется сразу после окончания матча.
 
-- [ ] **Шаг 5.3. Подача жалоб и модерация (`ФТ-8`, `ФТ-9`, `UC-12`–`UC-14`, `СЦ-09`, `СЦ-10`)**
+- [x] **Шаг 5.3. Подача жалоб и модерация (`ФТ-8`, `ФТ-9`, `UC-12`–`UC-14`, `СЦ-09`, `СЦ-10`)**
   - **Цель:** Реализовать `SQLAlchemyComplaintRepository` (`create`, атомарное `claim_atomic` через `UPDATE complaints SET status='IN_REVIEW', moderator_id=:mid WHERE id=:id AND status='SUBMITTED' RETURNING *`, `resolve`, `list_submitted`, `release_by_moderator`), `ComplaintService` (проверка участника завершённого матча, 1 жалоба на матч от игрока, обязательность причины, запрет модератору рассматривать свой матч `Д-14`/`Д-16`, при решении `BAN` — статус обвиняемого `BLOCKED`, инвалидация кэша лидерборда без прерывания активного матча `Д-15`/`Д-17`, сохранение решения если обвиняемый уже заблокирован по `СЦ-10` И4), роуты `/api/complaints` и `/api/moderation/complaints*`, модалку `ComplaintModal` (на экране итога матча) и экран `ModerationView`.
   - **Файлы:** `backend/app/modules/moderation/dto.py`, `backend/app/modules/moderation/complaint_service.py`, `backend/app/infrastructure/db/repositories.py` (`SQLAlchemyComplaintRepository`), `backend/app/gateway/routers/complaints.py`, `backend/app/gateway/routers/moderation.py`, `frontend/src/components/ComplaintModal.tsx`, `frontend/src/views/MatchView.tsx` (кнопка «Пожаловаться»), `frontend/src/views/ModerationView.tsx`, `backend/tests/integration/test_moderation_api.py`, `frontend/src/tests/ModerationAndAdmin.test.tsx`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-8`, `ФТ-9`, `UC-12`, `UC-13`, `UC-14`, `СД-3`, `ДС-2`, `ДС-3`, `СЦ-09`, `СЦ-10`, `architecture.pdf` табл. 2, табл. 3, табл. 8 (Race Condition при взятии жалобы).
@@ -682,6 +682,10 @@ maze-clash/
 
 42. **`[ДОПУЩЕНИЕ №42]` Разделение кэшируемой страницы лидерборда и персонального ранга (Шаг 5.2):**
     - В Redis кэшируется только пользовательски-независимая страница `LeaderboardPageCacheDTO` (`{prefix}:leaderboard:v{version}:page:{page}:size:{page_size}`, `TTL = redis_leaderboard_ttl_sec = 60` с), а персональный блок `current_user` (`rank` и `total_points`) вычисляется для авторизованного пользователя отдельно через `SQLAlchemyUserRepository.get_leaderboard_rank`. При временной недоступности Redis адаптер логирует предупреждение и мягко деградирует к БД без падения `GET /api/leaderboard`.
+
+43. **`[ДОПУЩЕНИЕ №43]` Просмотр `IN_REVIEW` жалоб модератора и запрет своего матча в очереди (Шаг 5.3):**
+    - `GET /api/moderation/complaints` возвращает разделённые списки `submitted` (с флагом `can_claim = False` для партий, где участвовал текущий модератор) и `in_review` (жалобы, взятые текущим модератором, чтобы работа сохранялась при обновлении страницы), причём `POST /api/moderation/complaints/{id}/claim` строго отклоняет свой матч с `403`.
+    - При решении `BAN` обновление `complaints` и `users.status = 'BLOCKED'` выполняются в одной ACID-транзакции (идемпотентно, если обвиняемый уже `BLOCKED` по `СЦ-10` И4), после чего вызывается `invalidate()` кэша лидерборда. Опциональное поле `resolution_note` принимается API без изменения схемы таблицы `complaints`.
 
 ---
 

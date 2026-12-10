@@ -5,10 +5,25 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.domain.entities import Match, User
-from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus, UserRole, UserStatus
-from app.domain.exceptions import NotFoundError, ValidationError
-from app.domain.repositories import IMatchRepository, IUserRepository
+from app.domain.entities import Complaint, Match, User
+from app.domain.enums import (
+    ComplaintDecision,
+    ComplaintStatus,
+    DifficultyLevel,
+    MatchOutcome,
+    MatchStatus,
+    UserRole,
+    UserStatus,
+)
+from app.domain.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    InvalidStateTransitionError,
+    NotFoundError,
+    ValidationError,
+)
+from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
+from app.modules.moderation.complaint_service import ComplaintService
 from app.modules.rating.dto import LeaderboardPageCacheDTO
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 from app.modules.rating.service import RatingService
@@ -339,3 +354,225 @@ async def test_rating_get_leaderboard_cache_miss_then_hit_and_validation() -> No
     assert second.current_user is not None
     assert second.current_user.user_id == u2.id
     assert second.current_user.rank == 2
+
+
+class _FakeComplaintRepo(IComplaintRepository):
+    def __init__(self) -> None:
+        self._items: dict[UUID, Complaint] = {}
+
+    async def create(self, complaint: Complaint) -> Complaint:
+        for existing in self._items.values():
+            if (
+                existing.match_id == complaint.match_id
+                and existing.reporter_id == complaint.reporter_id
+            ):
+                raise ConflictError("Жалоба на этот матч уже подана")
+        self._items[complaint.id] = complaint
+        return complaint
+
+    async def get_by_id(self, complaint_id: UUID) -> Complaint | None:
+        return self._items.get(complaint_id)
+
+    async def list_submitted(self) -> list[Complaint]:
+        return [c for c in self._items.values() if c.status == ComplaintStatus.SUBMITTED]
+
+    async def list_in_review_by_moderator(self, mod_id: UUID) -> list[Complaint]:
+        return [
+            c
+            for c in self._items.values()
+            if c.status == ComplaintStatus.IN_REVIEW and c.moderator_id == mod_id
+        ]
+
+    async def claim_atomic(self, complaint_id: UUID, mod_id: UUID) -> bool:
+        c = self._items.get(complaint_id)
+        if c is None or c.status != ComplaintStatus.SUBMITTED:
+            return False
+        c.assign(mod_id)
+        return True
+
+    async def resolve(
+        self, complaint_id: UUID, mod_id: UUID, decision: ComplaintDecision
+    ) -> Complaint:
+        c = self._items[complaint_id]
+        c.resolve(decision, mod_id)
+        return c
+
+    async def release_by_moderator(self, mod_id: UUID) -> int:
+        count = 0
+        for c in self._items.values():
+            if c.status == ComplaintStatus.IN_REVIEW and c.moderator_id == mod_id:
+                c.return_to_queue()
+                count += 1
+        return count
+
+
+class _FakeModerationUserRepo(_FakeUserLeaderboardRepo):
+    async def update_status(self, user_id: UUID, status: UserStatus) -> User:
+        for user in self._users:
+            if user.id == user_id:
+                user.status = status
+                return user
+        raise NotFoundError("User not found")
+
+
+async def test_moderation_complaint_submit_claim_and_decide_rules() -> None:
+    p1 = User(
+        id=uuid4(),
+        username="p1",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+    )
+    p2 = User(
+        id=uuid4(),
+        username="p2",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+    )
+    mod1 = User(
+        id=uuid4(),
+        username="mod1",
+        password_hash="",
+        role=UserRole.MODERATOR,
+        status=UserStatus.ACTIVE,
+    )
+    mod2 = User(
+        id=uuid4(),
+        username="mod2",
+        password_hash="",
+        role=UserRole.MODERATOR,
+        status=UserStatus.ACTIVE,
+    )
+    outsider = User(
+        id=uuid4(),
+        username="outsider",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+    )
+
+    running_match = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.EASY,
+        status=MatchStatus.RUNNING,
+        seed=1,
+    )
+    finished_match = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.EASY,
+        status=MatchStatus.FINISHED,
+        seed=2,
+        outcome=MatchOutcome.WIN,
+        winner_id=p1.id,
+    )
+    mod_match = Match(
+        id=uuid4(),
+        player1_id=mod1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.EASY,
+        status=MatchStatus.FINISHED,
+        seed=3,
+        outcome=MatchOutcome.WIN,
+        winner_id=mod1.id,
+    )
+
+    complaint_repo = _FakeComplaintRepo()
+    match_repo = _FakeMatchRepository([running_match, finished_match, mod_match])
+    user_repo = _FakeModerationUserRepo([p1, p2, mod1, mod2, outsider])
+    cache = _SpyLeaderboardCache()
+    service = ComplaintService(
+        complaint_repo=complaint_repo,
+        match_repo=match_repo,
+        user_repo=user_repo,
+        leaderboard_cache=cache,
+    )
+
+    # Validation & participant/status checks on submit
+    with pytest.raises(ValidationError):
+        await service.submit(reporter_id=p1.id, match_id=finished_match.id, reason="   ")
+    with pytest.raises(ForbiddenError):
+        await service.submit(reporter_id=outsider.id, match_id=finished_match.id, reason="Cheat")
+    with pytest.raises(InvalidStateTransitionError):
+        await service.submit(reporter_id=p1.id, match_id=running_match.id, reason="Early")
+
+    created = await service.submit(
+        reporter_id=p1.id, match_id=finished_match.id, reason="Suspicious moves"
+    )
+    assert created.accused_id == p2.id
+    assert created.status == ComplaintStatus.SUBMITTED
+
+    # Duplicate submit rejected
+    with pytest.raises(ConflictError):
+        await service.submit(reporter_id=p1.id, match_id=finished_match.id, reason="Again")
+
+    # Moderator cannot claim complaint on own match (Д-14 / Д-16)
+    own_c = await service.submit(reporter_id=p2.id, match_id=mod_match.id, reason="Self match")
+    queue_for_mod1 = await service.list_queue(mod1.id)
+    own_item = next(i for i in queue_for_mod1.submitted if i.id == own_c.id)
+    assert own_item.can_claim is False
+    with pytest.raises(ForbiddenError):
+        await service.take_for_review(own_c.id, mod1.id)
+
+    # Claim by mod1 succeeds; second claim by mod2 fails with ConflictError
+    claimed = await service.take_for_review(created.id, mod1.id)
+    assert claimed.status == ComplaintStatus.IN_REVIEW
+    with pytest.raises(ConflictError):
+        await service.take_for_review(created.id, mod2.id)
+
+    # Decide by another moderator rejected; REJECT by mod1 does NOT ban or invalidate cache
+    with pytest.raises(ForbiddenError):
+        await service.decide(created.id, mod2.id, ComplaintDecision.REJECT)
+
+    rejected = await service.decide(created.id, mod1.id, ComplaintDecision.REJECT)
+    assert rejected.status == ComplaintStatus.RESOLVED
+    assert rejected.decision == ComplaintDecision.REJECT
+    assert p2.status == UserStatus.ACTIVE
+    assert cache.invalidate_calls == 0
+
+    # Re-deciding resolved complaint fails
+    with pytest.raises(ConflictError):
+        await service.decide(created.id, mod1.id, ComplaintDecision.BAN)
+
+    # BAN blocks accused & invalidates leaderboard cache; already-BLOCKED succeeds cleanly (СЦ-10 И4)
+    await service.take_for_review(own_c.id, mod2.id)
+    banned = await service.decide(own_c.id, mod2.id, ComplaintDecision.BAN)
+    assert banned.decision == ComplaintDecision.BAN
+    assert mod1.status == UserStatus.BLOCKED
+    assert cache.invalidate_calls == 1
+
+    # Already blocked accused (mod1) in another match -> BAN still succeeds cleanly
+    m3 = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=mod1.id,
+        level=DifficultyLevel.MEDIUM,
+        status=MatchStatus.FINISHED,
+        seed=4,
+        outcome=MatchOutcome.DRAW,
+    )
+    await match_repo.create_match(m3)
+    c3 = await service.submit(reporter_id=p1.id, match_id=m3.id, reason="Second match")
+    await service.take_for_review(c3.id, mod2.id)
+    c3_res = await service.decide(c3.id, mod2.id, ComplaintDecision.BAN)
+    assert c3_res.status == ComplaintStatus.RESOLVED
+    assert mod1.status == UserStatus.BLOCKED
+    assert cache.invalidate_calls == 2
+
+
+def test_moderation_module_has_no_framework_or_db_imports() -> None:
+    forbidden = {"sqlalchemy", "fastapi", "redis", "asyncpg", "alembic"}
+    mod_dir = Path(__file__).resolve().parents[2] / "app" / "modules" / "moderation"
+
+    for py_file in mod_dir.glob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] not in forbidden, f"{py_file}: {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split(".")[0] not in forbidden, f"{py_file}: {node.module}"

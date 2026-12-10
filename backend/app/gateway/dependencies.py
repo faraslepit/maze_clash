@@ -15,9 +15,10 @@ from app.domain.exceptions import (
     ForbiddenError,
     UnauthorizedError,
 )
-from app.domain.repositories import IMatchRepository, IUserRepository
+from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
 from app.gateway.ws_manager import WebSocketConnectionManager
 from app.infrastructure.db.repositories import (
+    SQLAlchemyComplaintRepository,
     SQLAlchemyMatchRepository,
     SQLAlchemyUserRepository,
 )
@@ -28,6 +29,7 @@ from app.modules.game_engine.ports import IMatchLifecycleHandler
 from app.modules.game_engine.session import MatchSession
 from app.modules.matchmaking.ports import IMatchStarter
 from app.modules.matchmaking.service import PairPlayersUnavailableError
+from app.modules.moderation.complaint_service import ComplaintService
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 from app.modules.rating.service import RatingService
 
@@ -47,9 +49,11 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
         async with session_maker() as session:
             try:
                 yield session
-                await session.commit()
+                if session.in_transaction():
+                    await session.commit()
             except Exception:
-                await session.rollback()
+                if session.in_transaction():
+                    await session.rollback()
                 raise
     finally:
         if transient_engine is not None:
@@ -68,6 +72,13 @@ def get_match_repository(
 ) -> IMatchRepository:
     """Provide SQLAlchemyMatchRepository bound to the current request session."""
     return SQLAlchemyMatchRepository(session)
+
+
+def get_complaint_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> IComplaintRepository:
+    """Provide SQLAlchemyComplaintRepository bound to the current request session."""
+    return SQLAlchemyComplaintRepository(session)
 
 
 def get_leaderboard_cache(request: Request) -> ILeaderboardCache:
@@ -93,6 +104,23 @@ def get_rating_service(
         match_repo=match_repo,
         user_repo=user_repo,
         leaderboard_cache=leaderboard_cache,
+    )
+
+
+def get_complaint_service(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    complaint_repo: Annotated[IComplaintRepository, Depends(get_complaint_repository)],
+    match_repo: Annotated[IMatchRepository, Depends(get_match_repository)],
+    user_repo: Annotated[IUserRepository, Depends(get_user_repository)],
+    leaderboard_cache: Annotated[ILeaderboardCache, Depends(get_leaderboard_cache)],
+) -> ComplaintService:
+    """Provide ComplaintService with repositories, cache invalidator, and commit callback."""
+    return ComplaintService(
+        complaint_repo=complaint_repo,
+        match_repo=match_repo,
+        user_repo=user_repo,
+        leaderboard_cache=leaderboard_cache,
+        commit=session.commit,
     )
 
 

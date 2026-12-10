@@ -52,6 +52,16 @@ export function Navbar() {
                 >
                   Лидерборд
                 </Link>
+                {user.role === 'MODERATOR' && (
+                  <Link
+                    to="/moderation"
+                    className={`navbar__link ${
+                      location.pathname.startsWith('/moderation') ? 'navbar__link--active' : ''
+                    }`}
+                  >
+                    Модерация
+                  </Link>
+                )}
               </>
             )}
           </nav>

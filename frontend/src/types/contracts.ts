@@ -3,7 +3,10 @@ export type UserStatus = 'ACTIVE' | 'BLOCKED';
 export type DifficultyLevel = 'easy' | 'medium' | 'hard';
 export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 export type MatchStatus = 'RUNNING' | 'PAUSED' | 'FINISHED' | 'CANCELLED';
+export type MatchOutcome = 'WIN' | 'DRAW' | 'TECH_WIN' | 'ABORTED';
 export type PlayerOutcome = 'WIN' | 'LOSS' | 'DRAW' | 'TECH_WIN' | 'TECH_LOSS' | 'ABORTED';
+export type ComplaintStatus = 'SUBMITTED' | 'IN_REVIEW' | 'RESOLVED';
+export type ComplaintDecision = 'BAN' | 'REJECT';
 
 export interface UserDTO {
   id: string;
@@ -156,4 +159,50 @@ export interface LeaderboardResponseDTO {
   total_pages: number;
   items: LeaderboardEntryDTO[];
   current_user: CurrentUserRankDTO | null;
+}
+
+export interface SubmitComplaintRequest {
+  match_id: string;
+  reason: string;
+}
+
+export interface ResolveComplaintRequest {
+  decision: ComplaintDecision;
+  resolution_note?: string;
+}
+
+export interface ComplaintDTO {
+  id: string;
+  match_id: string;
+  reporter_id: string;
+  accused_id: string;
+  moderator_id: string | null;
+  reason: string;
+  status: ComplaintStatus;
+  decision: ComplaintDecision | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface ModerationComplaintItemDTO {
+  id: string;
+  match_id: string;
+  reporter_id: string;
+  reporter_username: string;
+  accused_id: string;
+  accused_username: string;
+  moderator_id: string | null;
+  reason: string;
+  status: ComplaintStatus;
+  decision: ComplaintDecision | null;
+  match_level: DifficultyLevel | null;
+  match_outcome: MatchOutcome | null;
+  can_claim: boolean;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface ModerationQueueDTO {
+  submitted: ModerationComplaintItemDTO[];
+  in_review: ModerationComplaintItemDTO[];
 }

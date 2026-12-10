@@ -107,6 +107,10 @@ class IComplaintRepository(ABC):
         """List complaints in SUBMITTED status."""
 
     @abstractmethod
+    async def list_in_review_by_moderator(self, mod_id: UUID) -> list[Complaint]:
+        """List complaints currently IN_REVIEW assigned to mod_id."""
+
+    @abstractmethod
     async def claim_atomic(self, complaint_id: UUID, mod_id: UUID) -> bool:
         """Atomically claim a SUBMITTED complaint for a moderator."""
 

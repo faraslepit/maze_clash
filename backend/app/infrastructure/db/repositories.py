@@ -5,8 +5,10 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.entities import Match, User
+from app.domain.entities import Complaint, Match, User
 from app.domain.enums import (
+    ComplaintDecision,
+    ComplaintStatus,
     DifficultyLevel,
     MatchOutcome,
     MatchStatus,
@@ -15,12 +17,13 @@ from app.domain.enums import (
 )
 from app.domain.exceptions import (
     ConflictError,
+    ForbiddenError,
     InvalidStateTransitionError,
     NotFoundError,
     ValidationError,
 )
-from app.domain.repositories import IMatchRepository, IUserRepository
-from app.infrastructure.db.models import MatchModel, UserModel
+from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
+from app.infrastructure.db.models import ComplaintModel, MatchModel, UserModel
 
 
 class SQLAlchemyUserRepository(IUserRepository):
@@ -72,7 +75,17 @@ class SQLAlchemyUserRepository(IUserRepository):
         return self._to_domain(model)
 
     async def update_status(self, user_id: UUID, status: UserStatus) -> User:
-        raise NotImplementedError("Implemented in Iteration 5")
+        stmt = (
+            update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(status=status.value)
+            .returning(UserModel)
+            .execution_options(populate_existing=True)
+        )
+        model = (await self._session.execute(stmt)).scalar_one_or_none()
+        if model is None:
+            raise NotFoundError(f"User {user_id} not found")
+        return self._to_domain(model)
 
     async def update_role(self, user_id: UUID, role: UserRole) -> User:
         raise NotImplementedError("Implemented in Iteration 5")
@@ -332,3 +345,156 @@ class SQLAlchemyMatchRepository(IMatchRepository):
 
     async def get_user_history(self, user_id: UUID) -> list[Match]:
         raise NotImplementedError("Implemented in Step 5.5")
+
+
+class SQLAlchemyComplaintRepository(IComplaintRepository):
+    """PostgreSQL implementation of IComplaintRepository using SQLAlchemy 2.0 Async."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    @staticmethod
+    def _to_domain(model: ComplaintModel) -> Complaint:
+        return Complaint(
+            id=model.id,
+            match_id=model.match_id,
+            reporter_id=model.reporter_id,
+            accused_id=model.accused_id,
+            reason=model.reason,
+            status=ComplaintStatus(model.status),
+            moderator_id=model.moderator_id,
+            decision=ComplaintDecision(model.decision) if model.decision is not None else None,
+            created_at=model.created_at,
+            resolved_at=model.resolved_at,
+        )
+
+    async def create(self, complaint: Complaint) -> Complaint:
+        model = ComplaintModel(
+            id=complaint.id,
+            match_id=complaint.match_id,
+            reporter_id=complaint.reporter_id,
+            accused_id=complaint.accused_id,
+            moderator_id=complaint.moderator_id,
+            reason=complaint.reason,
+            status=complaint.status.value,
+            decision=complaint.decision.value if complaint.decision is not None else None,
+            created_at=complaint.created_at,
+            resolved_at=complaint.resolved_at,
+        )
+        self._session.add(model)
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            raise ConflictError("Жалоба на этот матч уже подана") from exc
+        return self._to_domain(model)
+
+    async def get_by_id(self, complaint_id: UUID) -> Complaint | None:
+        result = await self._session.execute(
+            select(ComplaintModel).where(ComplaintModel.id == complaint_id)
+        )
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model is not None else None
+
+    async def list_submitted(self) -> list[Complaint]:
+        stmt = (
+            select(ComplaintModel)
+            .where(ComplaintModel.status == ComplaintStatus.SUBMITTED.value)
+            .order_by(ComplaintModel.created_at.asc())
+        )
+        models = (await self._session.execute(stmt)).scalars().all()
+        return [self._to_domain(m) for m in models]
+
+    async def list_in_review_by_moderator(self, mod_id: UUID) -> list[Complaint]:
+        stmt = (
+            select(ComplaintModel)
+            .where(
+                ComplaintModel.status == ComplaintStatus.IN_REVIEW.value,
+                ComplaintModel.moderator_id == mod_id,
+            )
+            .order_by(ComplaintModel.created_at.asc())
+        )
+        models = (await self._session.execute(stmt)).scalars().all()
+        return [self._to_domain(m) for m in models]
+
+    async def claim_atomic(self, complaint_id: UUID, mod_id: UUID) -> bool:
+        """Atomically claim a SUBMITTED complaint via single conditional UPDATE."""
+        stmt = (
+            update(ComplaintModel)
+            .where(
+                ComplaintModel.id == complaint_id,
+                ComplaintModel.status == ComplaintStatus.SUBMITTED.value,
+            )
+            .values(
+                status=ComplaintStatus.IN_REVIEW.value,
+                moderator_id=mod_id,
+            )
+            .returning(ComplaintModel.id)
+        )
+        claimed_id = (await self._session.execute(stmt)).scalar_one_or_none()
+        return claimed_id is not None
+
+    async def resolve(
+        self,
+        complaint_id: UUID,
+        mod_id: UUID,
+        decision: ComplaintDecision,
+    ) -> Complaint:
+        """Persist final decision (and block accused user atomically on BAN)."""
+        lock_stmt = (
+            select(ComplaintModel)
+            .where(ComplaintModel.id == complaint_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        model = (await self._session.execute(lock_stmt)).scalar_one_or_none()
+        if model is None:
+            raise NotFoundError("Жалоба не найдена")
+        if model.status == ComplaintStatus.RESOLVED.value:
+            raise ConflictError("Решение по жалобе уже вынесено")
+        if model.status != ComplaintStatus.IN_REVIEW.value:
+            raise ConflictError("Жалоба не находится на рассмотрении")
+        if model.moderator_id != mod_id:
+            raise ForbiddenError("Жалоба назначена другому модератору")
+
+        upd = (
+            update(ComplaintModel)
+            .where(
+                ComplaintModel.id == complaint_id,
+                ComplaintModel.status == ComplaintStatus.IN_REVIEW.value,
+                ComplaintModel.moderator_id == mod_id,
+            )
+            .values(
+                status=ComplaintStatus.RESOLVED.value,
+                decision=decision.value,
+                resolved_at=datetime.now(UTC),
+            )
+            .returning(ComplaintModel)
+            .execution_options(populate_existing=True)
+        )
+        updated_model = (await self._session.execute(upd)).scalar_one_or_none()
+        if updated_model is None:
+            raise ConflictError("Не удалось сохранить решение по жалобе")
+
+        if decision == ComplaintDecision.BAN:
+            await SQLAlchemyUserRepository(self._session).update_status(
+                updated_model.accused_id,
+                UserStatus.BLOCKED,
+            )
+
+        return self._to_domain(updated_model)
+
+    async def release_by_moderator(self, mod_id: UUID) -> int:
+        stmt = (
+            update(ComplaintModel)
+            .where(
+                ComplaintModel.moderator_id == mod_id,
+                ComplaintModel.status == ComplaintStatus.IN_REVIEW.value,
+            )
+            .values(
+                status=ComplaintStatus.SUBMITTED.value,
+                moderator_id=None,
+            )
+        )
+        result = await self._session.execute(stmt)
+        return int(result.rowcount or 0)

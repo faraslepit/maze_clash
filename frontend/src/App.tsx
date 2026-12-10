@@ -8,6 +8,7 @@ import { AuthView } from './views/AuthView';
 import { LeaderboardView } from './views/LeaderboardView';
 import { LobbyView } from './views/LobbyView';
 import { MatchView } from './views/MatchView';
+import { ModerationView } from './views/ModerationView';
 
 function RootRedirect() {
   const { user, isAuthenticated, isInitializing } = useAuth();
@@ -64,6 +65,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['PLAYER', 'MODERATOR']}>
                 <LeaderboardView />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/moderation"
+            element={
+              <ProtectedRoute allowedRoles={['MODERATOR']}>
+                <ModerationView />
               </ProtectedRoute>
             }
           />

@@ -2,9 +2,13 @@ import type {
   ApiErrorDetail,
   ApiErrorPayload,
   AuthResultDTO,
+  ComplaintDTO,
   LeaderboardResponseDTO,
   LoginRequest,
+  ModerationQueueDTO,
   RegisterRequest,
+  ResolveComplaintRequest,
+  SubmitComplaintRequest,
   UserDTO,
 } from '../types/contracts';
 
@@ -190,6 +194,35 @@ export class ApiClient {
     });
     return this.request<LeaderboardResponseDTO>(`/api/leaderboard?${params.toString()}`, {
       method: 'GET',
+    });
+  }
+
+  submitComplaint(payload: SubmitComplaintRequest): Promise<ComplaintDTO> {
+    return this.request<ComplaintDTO>('/api/complaints', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getModerationComplaints(): Promise<ModerationQueueDTO> {
+    return this.request<ModerationQueueDTO>('/api/moderation/complaints', {
+      method: 'GET',
+    });
+  }
+
+  claimComplaint(complaintId: string): Promise<ComplaintDTO> {
+    return this.request<ComplaintDTO>(`/api/moderation/complaints/${complaintId}/claim`, {
+      method: 'POST',
+    });
+  }
+
+  resolveComplaint(
+    complaintId: string,
+    payload: ResolveComplaintRequest,
+  ): Promise<ComplaintDTO> {
+    return this.request<ComplaintDTO>(`/api/moderation/complaints/${complaintId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 }
