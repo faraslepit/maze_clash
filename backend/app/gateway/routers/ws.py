@@ -133,7 +133,9 @@ async def _handle_message(
 ) -> bool:
     """Validate and route a decoded JSON message; return False if connection must close."""
     if not isinstance(raw_obj, dict):
-        await ws_manager.send_error(user_id, "INVALID_MESSAGE", "Сообщение должно быть JSON-объектом")
+        await ws_manager.send_error(
+            user_id, "INVALID_MESSAGE", "Сообщение должно быть JSON-объектом"
+        )
         return True
 
     try:
@@ -344,6 +346,7 @@ async def websocket_endpoint(
     finally:
         is_current = await ws_manager.unregister(user.id, entry.connection_id)
         if is_current:
-            await matchmaking_service.handle_disconnect(user.id)
             if game_session_manager.is_in_match(user.id):
                 await game_session_manager.handle_disconnect(user.id)
+            else:
+                await matchmaking_service.handle_disconnect(user.id)

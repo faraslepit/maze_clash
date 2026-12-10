@@ -458,7 +458,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/integration/test_history_api.py -q && cd ../frontend && npm test -- --run src/tests/HistoryView.test.tsx`
   - **Критерий готовности:** Все требования `ФТ-1`–`ФТ-11` (`UC-01`–`UC-20`) реализованы и проверены.
 
-- [ ] **Шаг 5.6. Нагрузочное тестирование (`>= 100` матчей, `p95` и `max` `turn_resolution_seconds <= 0.2 с`) и финализация CI/CD**
+- [x] **Шаг 5.6. Нагрузочное тестирование (`>= 100` матчей, `p95` и `max` `turn_resolution_seconds <= 0.2 с`) и финализация CI/CD**
   - **Цель:** Подтвердить НФТ масштабируемости и производительности автоматизированным нагрузочным тестом на `100` одновременных матчей (`200+` активных WS-клиентов в одном Uvicorn worker) с измерением `turn_resolution_seconds` (`p50`, `p95`, `max`), проверить соответствие всех НФТ и расширить `.github/workflows/ci.yml` полным прогоном (backend unit + integration + load + frontend typecheck/tests/build + docker compose smoke).
   - **Файлы:** `backend/tests/load/test_100_concurrent_matches.py`, `.github/workflows/ci.yml`.
   - **ФТ / UC / СЦ / Архитектура:** НФТ «Производительность» (`<= 200 мс`), «Масштабируемость» (`>= 100` одновременных матчей), «Ограничения реализации» (CI + мониторинг), `[ДОПУЩЕНИЕ №15]`, `architecture.pdf` 3.3.4 (табл. 8), 3.3.5 (5).
@@ -693,6 +693,9 @@ maze-clash/
 45. **`[ДОПУЩЕНИЕ №45]` Персональный исход `PersonalMatchOutcome` и признак `has_complaint` в истории партий (Шаг 5.5):**
     - Для сохранения независимости модулей `app/modules/rating` и `app/modules/game_engine` в `rating/dto.py` определён `PersonalMatchOutcome` (`WIN`, `LOSS`, `DRAW`, `TECH_WIN`, `TECH_LOSS`, `ABORTED`), а `RatingService.get_history` вычисляет его и `points_delta` (`0` при `is_cancelled = True`) от лица текущего игрока.
     - Признак `has_complaint` определяется через `IComplaintRepository.list_reported_match_ids(user_id)` (1 запрос `SELECT match_id FROM complaints WHERE reporter_id = :uid`), чтобы кнопка «Пожаловаться» в `HistoryView` сразу отражала уже поданную жалобу (с сохранением серверной защиты `409` в `POST /api/complaints`).
+
+46. **`[ДОПУЩЕНИЕ №46]` Конфигурация пула Redis и отключение в `ws.py` при высокой конкурентности (Шаг 5.6):**
+    - При нагрузочном тестировании `100` одновременных матчей (`200` WS-соединений) выявлено исчерпание дефолтного пула соединений Redis при массовом закрытии сокетов (`MaxConnectionsError`). Клиент Redis переведён на `BlockingConnectionPool(max_connections=256, timeout=5.0)`, а обработчик закрытия WS в `ws.py` пропускает вызов `matchmaking_service.handle_disconnect`, если игрок находится в активном матче (`game_session_manager.is_in_match(user.id)`), исключая лишние запросы к Redis при обрыве связи в матче.
 
 ---
 

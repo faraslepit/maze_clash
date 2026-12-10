@@ -72,6 +72,10 @@ jobs:
         working-directory: backend
         run: pytest tests/integration -v
 
+      - name: Run load test (100 concurrent matches)
+        working-directory: backend
+        run: pytest tests/load -s -q
+
       - name: Verify Alembic downgrade and re-upgrade
         working-directory: backend
         run: alembic downgrade base && alembic upgrade head
@@ -106,7 +110,7 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-  docker-build:
+  docker-smoke:
     runs-on: ubuntu-latest
     needs: [backend-test, frontend-test]
 
@@ -117,5 +121,21 @@ jobs:
       - name: Prepare .env from .env.example
         run: cp .env.example .env
 
-      - name: Build Docker Compose images
-        run: docker compose build
+      - name: Validate Docker Compose config
+        run: docker compose config -q
+
+      - name: Build and smoke-test Docker Compose stack
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1/api/health
+          curl -fsS http://127.0.0.1:8000/metrics | grep -q "turn_resolution_seconds"
+
+      - name: Stop Docker Compose stack
+        if: always()
+        run: docker compose down -v
