@@ -3,7 +3,7 @@ import { Navbar } from './components/Navbar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { getHomePathForRole, useAuth } from './state/authContext';
 import { WsSessionProvider } from './state/wsSessionContext';
-import { AdminStubView } from './views/AdminStubView';
+import { AdminView } from './views/AdminView';
 import { AuthView } from './views/AuthView';
 import { LeaderboardView } from './views/LeaderboardView';
 import { LobbyView } from './views/LobbyView';
@@ -88,7 +88,7 @@ export function App() {
             path="/admin"
             element={
               <ProtectedRoute allowedRoles={['ADMIN']}>
-                <AdminStubView />
+                <AdminView />
               </ProtectedRoute>
             }
           />

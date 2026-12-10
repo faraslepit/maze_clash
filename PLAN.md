@@ -442,7 +442,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/integration/test_moderation_api.py -q`
   - **Критерий готовности:** Атомарное взятие жалобы исключает двойное назначение; модератор не может взять жалобу по своей партии; бан вступает в силу для новых входов/поиска/лидерборда без срыва активного матча.
 
-- [ ] **Шаг 5.4. Панель администратора и аудит (`ФТ-10`, `UC-15`–`UC-19`, `СЦ-11`–`СЦ-13`)**
+- [x] **Шаг 5.4. Панель администратора и аудит (`ФТ-10`, `UC-15`–`UC-19`, `СЦ-11`–`СЦ-13`)**
   - **Цель:** Реализовать `SQLAlchemyAuditRepository` (строго append-only), `AdminService` (`list_users` с поиском `q` без паролей/хешей, `set_block` с запретом самоблокировки и повторного перевода в то же состояние, `set_moderator` с разрешением только для активного `PLAYER` и возвратом `IN_REVIEW` жалоб снятого модератора в `SUBMITTED` по `UC-19`, `list_matches` с фильтром `status` **без позиций и ходов** по `UC-17`, `cancel_match` только для `FINISHED` с обязательной причиной, вычетом `p1_points`/`p2_points` из `users.total_points`, записью в `audit_logs` и инвалидацией кэша лидерборда), роуты `/api/admin/*` (только `ADMIN`) и полноценный экран `AdminView`.
   - **Файлы:** `backend/app/modules/moderation/admin_service.py`, `backend/app/infrastructure/db/repositories.py` (`SQLAlchemyAuditRepository`, `list_users`, `list_matches`, `cancel_and_revert_points`), `backend/app/gateway/routers/admin.py`, `frontend/src/views/AdminView.tsx`, `frontend/src/App.tsx`, `backend/tests/unit/test_admin_unit.py`, `backend/tests/integration/test_admin_api.py`, `frontend/src/tests/ModerationAndAdmin.test.tsx`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-10`, `UC-15`–`UC-19`, `ДС-1`–`ДС-3`, `СЦ-11`–`СЦ-13`, `architecture.pdf` 3.2.1–3.2.3, табл. 2, табл. 3.
@@ -686,6 +686,9 @@ maze-clash/
 43. **`[ДОПУЩЕНИЕ №43]` Просмотр `IN_REVIEW` жалоб модератора и запрет своего матча в очереди (Шаг 5.3):**
     - `GET /api/moderation/complaints` возвращает разделённые списки `submitted` (с флагом `can_claim = False` для партий, где участвовал текущий модератор) и `in_review` (жалобы, взятые текущим модератором, чтобы работа сохранялась при обновлении страницы), причём `POST /api/moderation/complaints/{id}/claim` строго отклоняет свой матч с `403`.
     - При решении `BAN` обновление `complaints` и `users.status = 'BLOCKED'` выполняются в одной ACID-транзакции (идемпотентно, если обвиняемый уже `BLOCKED` по `СЦ-10` И4), после чего вызывается `invalidate()` кэша лидерборда. Опциональное поле `resolution_note` принимается API без изменения схемы таблицы `complaints`.
+
+44. **`[ДОПУЩЕНИЕ №44]` Защита администраторов от взаимной блокировки/смены роли и запись аудита отмены матча (Шаг 5.4):**
+    - `AdminService.set_block` и `AdminService.set_moderator` запрещают изменение статуса блокировки или роли самому себе и другим пользователям с ролью `ADMIN` (`403` по `Д-14` и безопасности админ-аккаунтов); при отмене результата (`UC-18`) `SQLAlchemyMatchRepository.cancel_and_revert_points` сохраняет исторические `p1_points`/`p2_points` в строке `matches` (переводя `status='CANCELLED'` с `cancelled_by` и `cancel_reason`), вычитает очки из `users.total_points` через `GREATEST(total_points - pts, 0)` и записывает `AuditLog(action='CANCEL_MATCH')` в той же транзакции.
 
 ---
 

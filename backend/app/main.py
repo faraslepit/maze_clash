@@ -22,6 +22,7 @@ from app.domain.exceptions import (
     ValidationError,
 )
 from app.gateway.dependencies import DatabaseMatchLifecycleHandler, MatchStarterAdapter
+from app.gateway.routers.admin import router as admin_router
 from app.gateway.routers.auth import router as auth_router
 from app.gateway.routers.complaints import router as complaints_router
 from app.gateway.routers.health import router as health_router
@@ -194,6 +195,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(leaderboard_router)
     application.include_router(complaints_router)
     application.include_router(moderation_router)
+    application.include_router(admin_router)
     application.include_router(ws_router)
 
     @application.get("/metrics", include_in_schema=False)

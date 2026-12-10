@@ -206,3 +206,59 @@ export interface ModerationQueueDTO {
   submitted: ModerationComplaintItemDTO[];
   in_review: ModerationComplaintItemDTO[];
 }
+
+export interface AdminUserItemDTO {
+  id: string;
+  username: string;
+  role: UserRole;
+  status: UserStatus;
+  total_points: number;
+  created_at: string;
+}
+
+export interface AdminUsersResponseDTO {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: AdminUserItemDTO[];
+}
+
+export interface SetUserBlockRequest {
+  blocked: boolean;
+  reason?: string;
+}
+
+export interface SetModeratorRequest {
+  is_moderator: boolean;
+}
+
+export interface AdminMatchItemDTO {
+  id: string;
+  player1_id: string;
+  player1_username: string;
+  player2_id: string;
+  player2_username: string;
+  level: DifficultyLevel;
+  status: MatchStatus;
+  outcome: MatchOutcome | null;
+  winner_id: string | null;
+  p1_points: number;
+  p2_points: number;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface AdminMatchesResponseDTO {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: AdminMatchItemDTO[];
+}
+
+export interface CancelMatchRequest {
+  reason: string;
+}

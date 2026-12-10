@@ -15,9 +15,15 @@ from app.domain.exceptions import (
     ForbiddenError,
     UnauthorizedError,
 )
-from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
+from app.domain.repositories import (
+    IAuditRepository,
+    IComplaintRepository,
+    IMatchRepository,
+    IUserRepository,
+)
 from app.gateway.ws_manager import WebSocketConnectionManager
 from app.infrastructure.db.repositories import (
+    SQLAlchemyAuditRepository,
     SQLAlchemyComplaintRepository,
     SQLAlchemyMatchRepository,
     SQLAlchemyUserRepository,
@@ -29,6 +35,7 @@ from app.modules.game_engine.ports import IMatchLifecycleHandler
 from app.modules.game_engine.session import MatchSession
 from app.modules.matchmaking.ports import IMatchStarter
 from app.modules.matchmaking.service import PairPlayersUnavailableError
+from app.modules.moderation.admin_service import AdminService
 from app.modules.moderation.complaint_service import ComplaintService
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 from app.modules.rating.service import RatingService
@@ -81,6 +88,13 @@ def get_complaint_repository(
     return SQLAlchemyComplaintRepository(session)
 
 
+def get_audit_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> IAuditRepository:
+    """Provide SQLAlchemyAuditRepository bound to the current request session."""
+    return SQLAlchemyAuditRepository(session)
+
+
 def get_leaderboard_cache(request: Request) -> ILeaderboardCache:
     """Provide configured ILeaderboardCache from app.state (Noop fallback in isolated tests)."""
     cache = getattr(request.app.state, "leaderboard_cache", None)
@@ -119,6 +133,25 @@ def get_complaint_service(
         complaint_repo=complaint_repo,
         match_repo=match_repo,
         user_repo=user_repo,
+        leaderboard_cache=leaderboard_cache,
+        commit=session.commit,
+    )
+
+
+def get_admin_service(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    user_repo: Annotated[IUserRepository, Depends(get_user_repository)],
+    match_repo: Annotated[IMatchRepository, Depends(get_match_repository)],
+    complaint_repo: Annotated[IComplaintRepository, Depends(get_complaint_repository)],
+    audit_repo: Annotated[IAuditRepository, Depends(get_audit_repository)],
+    leaderboard_cache: Annotated[ILeaderboardCache, Depends(get_leaderboard_cache)],
+) -> AdminService:
+    """Provide AdminService with repositories, cache invalidator, and commit callback."""
+    return AdminService(
+        user_repo=user_repo,
+        match_repo=match_repo,
+        complaint_repo=complaint_repo,
+        audit_repo=audit_repo,
         leaderboard_cache=leaderboard_cache,
         commit=session.commit,
     )

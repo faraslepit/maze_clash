@@ -8,12 +8,15 @@ import { ComplaintModal } from '../components/ComplaintModal';
 import { AuthProvider } from '../state/authContext';
 import { WsSessionProvider } from '../state/wsSessionContext';
 import type {
+  AdminMatchesResponseDTO,
+  AdminUsersResponseDTO,
   ComplaintDTO,
   DifficultyLevel,
   Direction,
   MatchStateDTO,
   ModerationQueueDTO,
 } from '../types/contracts';
+import { AdminView } from '../views/AdminView';
 import { MatchView } from '../views/MatchView';
 import { ModerationView } from '../views/ModerationView';
 
@@ -286,5 +289,163 @@ describe('ModerationView', () => {
     await user.click(screen.getByRole('button', { name: 'Заблокировать нарушителя' }));
     const statusBanner = await screen.findByRole('status');
     expect(within(statusBanner).getByText(/suspect_b заблокирован/i)).toBeInTheDocument();
+  });
+});
+
+describe('AdminView', () => {
+  it('searches users, toggles block and moderator role, filters matches and cancels finished match', async () => {
+    const user = userEvent.setup();
+
+    const usersAll: AdminUsersResponseDTO = {
+      page: 1,
+      page_size: 50,
+      total_items: 2,
+      total_pages: 1,
+      items: [
+        {
+          id: 'u-admin',
+          username: 'root_admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+          total_points: 0,
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 'u-p1',
+          username: 'alice_p1',
+          role: 'PLAYER',
+          status: 'ACTIVE',
+          total_points: 12,
+          created_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    const usersSearch: AdminUsersResponseDTO = {
+      ...usersAll,
+      total_items: 1,
+      items: [usersAll.items[1]],
+    };
+
+    const usersPromoted: AdminUsersResponseDTO = {
+      ...usersSearch,
+      items: [{ ...usersAll.items[1], role: 'MODERATOR' }],
+    };
+
+    const usersBlocked: AdminUsersResponseDTO = {
+      ...usersSearch,
+      items: [{ ...usersAll.items[1], role: 'MODERATOR', status: 'BLOCKED' }],
+    };
+
+    const matchesAll: AdminMatchesResponseDTO = {
+      page: 1,
+      page_size: 50,
+      total_items: 1,
+      total_pages: 1,
+      items: [
+        {
+          id: 'match-fin-1',
+          player1_id: 'u-p1',
+          player1_username: 'alice_p1',
+          player2_id: 'u-p2',
+          player2_username: 'bob_p2',
+          level: 'medium',
+          status: 'FINISHED',
+          outcome: 'WIN',
+          winner_id: 'u-p1',
+          p1_points: 3,
+          p2_points: 0,
+          cancelled_by: null,
+          cancel_reason: null,
+          created_at: new Date().toISOString(),
+          finished_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    const matchesAfterCancel: AdminMatchesResponseDTO = {
+      ...matchesAll,
+      items: [
+        {
+          ...matchesAll.items[0],
+          status: 'CANCELLED',
+          cancelled_by: 'u-admin',
+          cancel_reason: 'Читерство',
+        },
+      ],
+    };
+
+    const apiQueue = [
+      makeJsonResponse(usersAll),
+      makeJsonResponse(usersSearch),
+      makeJsonResponse(usersPromoted.items[0]),
+      makeJsonResponse(usersPromoted),
+      makeJsonResponse(usersBlocked.items[0]),
+      makeJsonResponse(usersBlocked),
+      makeJsonResponse(matchesAll),
+      makeJsonResponse(matchesAfterCancel.items[0]),
+      makeJsonResponse(matchesAfterCancel),
+    ];
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/auth/me')) {
+        return makeJsonResponse({
+          id: 'u-admin',
+          username: 'root_admin',
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+      }
+      const next = apiQueue.shift();
+      if (!next) {
+        throw new Error(`Unexpected fetch call: ${url}`);
+      }
+      return next;
+    });
+
+    const client = new ApiClient({ fetchImpl: fetchMock });
+    client.setToken('admin-jwt');
+
+    render(
+      <MemoryRouter>
+        <AuthProvider client={client}>
+          <AdminView client={client} />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('alice_p1')).toBeInTheDocument();
+
+    // Кнопка самоблокировки у текущего администратора отключена
+    const blockButtons = screen.getAllByRole('button', { name: 'Заблокировать' });
+    expect(blockButtons[0]).toBeDisabled();
+    expect(blockButtons[1]).toBeEnabled();
+
+    // Поиск по логину
+    await user.type(screen.getByLabelText('Поиск по логину'), 'alice');
+    await user.click(screen.getByRole('button', { name: 'Найти' }));
+    expect(await screen.findByText('alice_p1')).toBeInTheDocument();
+
+    // Назначение модератора и блокировка
+    await user.click(screen.getByRole('button', { name: 'Назначить модератором' }));
+    expect(await screen.findByRole('button', { name: 'Снять модератора' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Заблокировать' }));
+    expect(await screen.findByRole('button', { name: 'Разблокировать' })).toBeInTheDocument();
+
+    // Переключение на вкладку «Матчи» и отмена завершённого матча
+    await user.click(screen.getByRole('tab', { name: 'Матчи' }));
+    expect(await screen.findByText('alice_p1 vs bob_p2')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Отменить результат' }));
+    // Пустая причина валидируется на клиенте
+    await user.click(screen.getByRole('button', { name: 'Подтвердить отмену' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Укажите причину отмены результата');
+
+    await user.type(screen.getByLabelText('Причина отмены результата'), 'Читерство');
+    await user.click(screen.getByRole('button', { name: 'Подтвердить отмену' }));
+
+    expect(await screen.findByText(/Отменён: Читерство/i)).toBeInTheDocument();
   });
 });

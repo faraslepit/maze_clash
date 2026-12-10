@@ -1,13 +1,21 @@
 import type {
+  AdminMatchesResponseDTO,
+  AdminMatchItemDTO,
+  AdminUserItemDTO,
+  AdminUsersResponseDTO,
   ApiErrorDetail,
   ApiErrorPayload,
   AuthResultDTO,
+  CancelMatchRequest,
   ComplaintDTO,
   LeaderboardResponseDTO,
   LoginRequest,
+  MatchStatus,
   ModerationQueueDTO,
   RegisterRequest,
   ResolveComplaintRequest,
+  SetModeratorRequest,
+  SetUserBlockRequest,
   SubmitComplaintRequest,
   UserDTO,
 } from '../types/contracts';
@@ -221,6 +229,57 @@ export class ApiClient {
     payload: ResolveComplaintRequest,
   ): Promise<ComplaintDTO> {
     return this.request<ComplaintDTO>(`/api/moderation/complaints/${complaintId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getAdminUsers(q?: string, page = 1, pageSize = 50): Promise<AdminUsersResponseDTO> {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    if (q && q.trim()) {
+      params.set('q', q.trim());
+    }
+    return this.request<AdminUsersResponseDTO>(`/api/admin/users?${params.toString()}`, {
+      method: 'GET',
+    });
+  }
+
+  setUserBlock(userId: string, payload: SetUserBlockRequest): Promise<AdminUserItemDTO> {
+    return this.request<AdminUserItemDTO>(`/api/admin/users/${userId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  setModeratorRole(userId: string, payload: SetModeratorRequest): Promise<AdminUserItemDTO> {
+    return this.request<AdminUserItemDTO>(`/api/admin/users/${userId}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getAdminMatches(
+    status?: MatchStatus | '',
+    page = 1,
+    pageSize = 50,
+  ): Promise<AdminMatchesResponseDTO> {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    if (status) {
+      params.set('status', status);
+    }
+    return this.request<AdminMatchesResponseDTO>(`/api/admin/matches?${params.toString()}`, {
+      method: 'GET',
+    });
+  }
+
+  cancelMatchResult(matchId: string, payload: CancelMatchRequest): Promise<AdminMatchItemDTO> {
+    return this.request<AdminMatchItemDTO>(`/api/admin/matches/${matchId}/cancel`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

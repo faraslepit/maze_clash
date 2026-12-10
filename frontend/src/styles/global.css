@@ -1074,6 +1074,58 @@ body::before {
   background-color: var(--accent-rust-dim);
 }
 
+/* Панель администратора (шаг 5.4) */
+.admin-panel {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.admin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.admin-toolbar .field__input {
+  max-width: 320px;
+}
+
+.admin-select {
+  width: 200px;
+}
+
+.admin-table td,
+.admin-table th {
+  vertical-align: middle;
+}
+
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-cancel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 240px;
+}
+
+.admin-cancel-note {
+  font-size: 12px;
+  color: var(--text-ash);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .navbar__link,
   .tab-btn,

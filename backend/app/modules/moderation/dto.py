@@ -8,6 +8,9 @@ from app.domain.enums import (
     ComplaintStatus,
     DifficultyLevel,
     MatchOutcome,
+    MatchStatus,
+    UserRole,
+    UserStatus,
 )
 
 
@@ -75,3 +78,87 @@ class ModerationQueueDTO(BaseModel):
 
     submitted: list[ModerationComplaintItemDTO]
     in_review: list[ModerationComplaintItemDTO]
+
+
+class SetUserBlockDTO(BaseModel):
+    """Input DTO for blocking or unblocking a user account (UC-16)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    blocked: bool
+    reason: str | None = None
+
+
+class SetModeratorDTO(BaseModel):
+    """Input DTO for granting or revoking MODERATOR role (UC-19)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    is_moderator: bool
+
+
+class CancelMatchDTO(BaseModel):
+    """Input DTO for cancelling a finished match result (UC-18)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    reason: str
+
+
+class AdminUserItemDTO(BaseModel):
+    """Admin user list item strictly excluding password_hash (UC-15)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    username: str
+    role: UserRole
+    status: UserStatus
+    total_points: int
+    created_at: datetime
+
+
+class AdminUsersResponseDTO(BaseModel):
+    """Paginated response DTO for GET /api/admin/users."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[AdminUserItemDTO]
+
+
+class AdminMatchItemDTO(BaseModel):
+    """Admin match item strictly excluding seed, positions, and moves (UC-17)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    player1_id: UUID
+    player1_username: str
+    player2_id: UUID
+    player2_username: str
+    level: DifficultyLevel
+    status: MatchStatus
+    outcome: MatchOutcome | None
+    winner_id: UUID | None
+    p1_points: int
+    p2_points: int
+    cancelled_by: UUID | None
+    cancel_reason: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class AdminMatchesResponseDTO(BaseModel):
+    """Paginated response DTO for GET /api/admin/matches."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[AdminMatchItemDTO]

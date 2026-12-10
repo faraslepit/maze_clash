@@ -1,11 +1,11 @@
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.entities import Complaint, Match, User
+from app.domain.entities import AuditLog, Complaint, Match, User
 from app.domain.enums import (
     ComplaintDecision,
     ComplaintStatus,
@@ -22,8 +22,13 @@ from app.domain.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
-from app.infrastructure.db.models import ComplaintModel, MatchModel, UserModel
+from app.domain.repositories import (
+    IAuditRepository,
+    IComplaintRepository,
+    IMatchRepository,
+    IUserRepository,
+)
+from app.infrastructure.db.models import AuditLogModel, ComplaintModel, MatchModel, UserModel
 
 
 class SQLAlchemyUserRepository(IUserRepository):
@@ -88,10 +93,45 @@ class SQLAlchemyUserRepository(IUserRepository):
         return self._to_domain(model)
 
     async def update_role(self, user_id: UUID, role: UserRole) -> User:
-        raise NotImplementedError("Implemented in Iteration 5")
+        stmt = (
+            update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(role=role.value)
+            .returning(UserModel)
+            .execution_options(populate_existing=True)
+        )
+        model = (await self._session.execute(stmt)).scalar_one_or_none()
+        if model is None:
+            raise NotFoundError(f"User {user_id} not found")
+        return self._to_domain(model)
 
     async def list_users(self, query: str | None = None) -> list[User]:
-        raise NotImplementedError("Implemented in Iteration 5")
+        stmt = select(
+            UserModel.id,
+            UserModel.username,
+            UserModel.role,
+            UserModel.status,
+            UserModel.total_points,
+            UserModel.created_at,
+        )
+        cleaned = query.strip() if query is not None else ""
+        if cleaned:
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            stmt = stmt.where(UserModel.username.ilike(f"%{escaped}%", escape="\\"))
+        stmt = stmt.order_by(UserModel.created_at.desc(), UserModel.username.asc())
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            User(
+                id=row.id,
+                username=row.username,
+                password_hash="",
+                role=UserRole(row.role),
+                status=UserStatus(row.status),
+                total_points=row.total_points,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
 
     async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
         eligible = (
@@ -338,10 +378,97 @@ class SQLAlchemyMatchRepository(IMatchRepository):
         admin_id: UUID,
         reason: str,
     ) -> Match:
-        raise NotImplementedError("Implemented in Step 5.4")
+        """Atomically cancel a FINISHED match, subtract awarded points, and append AuditLog."""
+        cleaned_reason = reason.strip()
+        if not cleaned_reason:
+            raise ValidationError("Причина отмены результата матча обязательна")
+
+        try:
+            lock_stmt = (
+                select(MatchModel)
+                .where(MatchModel.id == match_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            model = (await self._session.execute(lock_stmt)).scalar_one_or_none()
+            if model is None:
+                raise NotFoundError("Матч не найден")
+            if model.status != MatchStatus.FINISHED.value:
+                raise ConflictError(
+                    f"Отменить результат можно только для завершённого матча (статус: {model.status})"
+                )
+
+            model.status = MatchStatus.CANCELLED.value
+            model.cancelled_by = admin_id
+            model.cancel_reason = cleaned_reason
+            await self._session.flush()
+
+            point_reverts = sorted(
+                [(model.player1_id, model.p1_points), (model.player2_id, model.p2_points)],
+                key=lambda item: item[0],
+            )
+            for uid, pts in point_reverts:
+                if pts > 0:
+                    await self._session.execute(
+                        update(UserModel)
+                        .where(UserModel.id == uid)
+                        .values(total_points=func.greatest(UserModel.total_points - pts, 0))
+                    )
+
+            audit_repo = SQLAlchemyAuditRepository(self._session)
+            await audit_repo.append(
+                AuditLog(
+                    id=uuid4(),
+                    actor_id=admin_id,
+                    action="CANCEL_MATCH",
+                    target_id=match_id,
+                    reason=cleaned_reason,
+                )
+            )
+            return self._to_domain(model)
+        except Exception:
+            await self._session.rollback()
+            raise
 
     async def list_matches(self, status_filter: MatchStatus | None = None) -> list[Match]:
-        raise NotImplementedError("Implemented in Step 5.4")
+        stmt = select(
+            MatchModel.id,
+            MatchModel.player1_id,
+            MatchModel.player2_id,
+            MatchModel.level,
+            MatchModel.status,
+            MatchModel.outcome,
+            MatchModel.winner_id,
+            MatchModel.p1_points,
+            MatchModel.p2_points,
+            MatchModel.cancelled_by,
+            MatchModel.cancel_reason,
+            MatchModel.created_at,
+            MatchModel.finished_at,
+        )
+        if status_filter is not None:
+            stmt = stmt.where(MatchModel.status == status_filter.value)
+        stmt = stmt.order_by(MatchModel.created_at.desc())
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            Match(
+                id=row.id,
+                player1_id=row.player1_id,
+                player2_id=row.player2_id,
+                level=DifficultyLevel(row.level),
+                status=MatchStatus(row.status),
+                seed=0,
+                outcome=MatchOutcome(row.outcome) if row.outcome is not None else None,
+                winner_id=row.winner_id,
+                p1_points=row.p1_points,
+                p2_points=row.p2_points,
+                cancelled_by=row.cancelled_by,
+                cancel_reason=row.cancel_reason,
+                created_at=row.created_at,
+                finished_at=row.finished_at,
+            )
+            for row in rows
+        ]
 
     async def get_user_history(self, user_id: UUID) -> list[Match]:
         raise NotImplementedError("Implemented in Step 5.5")
@@ -498,3 +625,30 @@ class SQLAlchemyComplaintRepository(IComplaintRepository):
         )
         result = await self._session.execute(stmt)
         return int(result.rowcount or 0)
+
+
+class SQLAlchemyAuditRepository(IAuditRepository):
+    """Append-only PostgreSQL implementation of IAuditRepository (no update/delete)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def append(self, log: AuditLog) -> AuditLog:
+        model = AuditLogModel(
+            id=log.id,
+            actor_id=log.actor_id,
+            action=log.action,
+            target_id=log.target_id,
+            reason=log.reason,
+            created_at=log.created_at,
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return AuditLog(
+            id=model.id,
+            actor_id=model.actor_id,
+            action=model.action,
+            target_id=model.target_id,
+            reason=model.reason,
+            created_at=model.created_at,
+        )
