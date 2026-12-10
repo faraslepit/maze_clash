@@ -1,0 +1,23 @@
+[project]
+name = "maze-clash-e2e"
+version = "0.1.0"
+description = "Isolated End-to-End test suite for Maze Clash against a running environment"
+requires-python = ">=3.12"
+dependencies = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+    "websockets>=13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.7.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
