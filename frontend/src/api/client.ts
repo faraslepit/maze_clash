@@ -10,6 +10,7 @@ import type {
   ComplaintDTO,
   LeaderboardResponseDTO,
   LoginRequest,
+  MatchHistoryResponseDTO,
   MatchStatus,
   ModerationQueueDTO,
   RegisterRequest,
@@ -282,6 +283,16 @@ export class ApiClient {
     return this.request<AdminMatchItemDTO>(`/api/admin/matches/${matchId}/cancel`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  }
+
+  getMatchHistory(page = 1, pageSize = 20): Promise<MatchHistoryResponseDTO> {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return this.request<MatchHistoryResponseDTO>(`/api/matches/history?${params.toString()}`, {
+      method: 'GET',
     });
   }
 }

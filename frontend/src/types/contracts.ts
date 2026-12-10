@@ -262,3 +262,26 @@ export interface AdminMatchesResponseDTO {
 export interface CancelMatchRequest {
   reason: string;
 }
+
+export interface MatchHistoryItemDTO {
+  match_id: string;
+  level: DifficultyLevel;
+  status: MatchStatus;
+  is_cancelled: boolean;
+  outcome: PlayerOutcome;
+  points_delta: number;
+  cancel_reason: string | null;
+  opponent_id: string;
+  opponent_username: string;
+  has_complaint: boolean;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface MatchHistoryResponseDTO {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: MatchHistoryItemDTO[];
+}

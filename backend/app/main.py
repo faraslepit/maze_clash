@@ -27,6 +27,7 @@ from app.gateway.routers.auth import router as auth_router
 from app.gateway.routers.complaints import router as complaints_router
 from app.gateway.routers.health import router as health_router
 from app.gateway.routers.leaderboard import router as leaderboard_router
+from app.gateway.routers.matches import router as matches_router
 from app.gateway.routers.moderation import router as moderation_router
 from app.gateway.routers.ws import router as ws_router
 from app.gateway.ws_manager import WebSocketConnectionManager
@@ -193,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(leaderboard_router)
+    application.include_router(matches_router)
     application.include_router(complaints_router)
     application.include_router(moderation_router)
     application.include_router(admin_router)

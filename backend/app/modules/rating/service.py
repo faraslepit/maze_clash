@@ -3,15 +3,19 @@ from uuid import UUID
 
 import structlog
 
+from app.domain.entities import User
 from app.domain.enums import MatchOutcome, MatchStatus
 from app.domain.exceptions import NotFoundError, ValidationError
-from app.domain.repositories import IMatchRepository, IUserRepository
+from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
 from app.modules.rating.dto import (
     CurrentUserRankDTO,
     LeaderboardEntryDTO,
     LeaderboardPageCacheDTO,
     LeaderboardResponseDTO,
     MatchFinalizationResultDTO,
+    MatchHistoryItemDTO,
+    MatchHistoryResponseDTO,
+    PersonalMatchOutcome,
 )
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 
@@ -29,11 +33,13 @@ class RatingService:
         user_repo: IUserRepository | None = None,
         leaderboard_cache: ILeaderboardCache | None = None,
         commit: CommitCallback | None = None,
+        complaint_repo: IComplaintRepository | None = None,
     ) -> None:
         self._match_repo = match_repo
         self._user_repo = user_repo
         self._leaderboard_cache = leaderboard_cache or NoopLeaderboardCache()
         self._commit = commit
+        self._complaint_repo = complaint_repo
 
     @staticmethod
     def _calculate_points(
@@ -193,4 +199,87 @@ class RatingService:
             total_pages=cached_page.total_pages,
             items=cached_page.items,
             current_user=current_user,
+        )
+
+    @staticmethod
+    def _to_personal_outcome(
+        outcome: MatchOutcome | None,
+        user_id: UUID,
+        winner_id: UUID | None,
+    ) -> PersonalMatchOutcome:
+        if outcome is None or outcome == MatchOutcome.ABORTED:
+            return PersonalMatchOutcome.ABORTED
+        if outcome == MatchOutcome.DRAW:
+            return PersonalMatchOutcome.DRAW
+        if outcome == MatchOutcome.WIN:
+            return PersonalMatchOutcome.WIN if user_id == winner_id else PersonalMatchOutcome.LOSS
+        if outcome == MatchOutcome.TECH_WIN:
+            return (
+                PersonalMatchOutcome.TECH_WIN
+                if user_id == winner_id
+                else PersonalMatchOutcome.TECH_LOSS
+            )
+        return PersonalMatchOutcome.ABORTED
+
+    async def get_history(
+        self,
+        user_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> MatchHistoryResponseDTO:
+        """Return paginated finished/cancelled match history for user_id (UC-20, СЦ-14)."""
+        if page < 1:
+            raise ValidationError("Номер страницы должен быть >= 1")
+        if not (1 <= page_size <= 100):
+            raise ValidationError("Размер страницы должен быть от 1 до 100")
+
+        matches = await self._match_repo.get_user_history(user_id)
+        total_items = len(matches)
+        total_pages = max(1, (total_items + page_size - 1) // page_size)
+        offset = (page - 1) * page_size
+        page_matches = matches[offset : offset + page_size]
+
+        reported_match_ids: set[UUID] = set()
+        if self._complaint_repo is not None and page_matches:
+            reported_match_ids = await self._complaint_repo.list_reported_match_ids(user_id)
+
+        user_cache: dict[UUID, User | None] = {}
+        items: list[MatchHistoryItemDTO] = []
+        for match in page_matches:
+            is_p1 = user_id == match.player1_id
+            opponent_id = match.player2_id if is_p1 else match.player1_id
+            if opponent_id not in user_cache:
+                user_cache[opponent_id] = (
+                    await self._user_repo.get_by_id(opponent_id)
+                    if self._user_repo is not None
+                    else None
+                )
+            opponent = user_cache[opponent_id]
+            is_cancelled = match.status == MatchStatus.CANCELLED
+            raw_points = match.p1_points if is_p1 else match.p2_points
+            items.append(
+                MatchHistoryItemDTO(
+                    match_id=match.id,
+                    level=match.level,
+                    status=match.status,
+                    is_cancelled=is_cancelled,
+                    outcome=self._to_personal_outcome(match.outcome, user_id, match.winner_id),
+                    points_delta=0 if is_cancelled else raw_points,
+                    cancel_reason=match.cancel_reason if is_cancelled else None,
+                    opponent_id=opponent_id,
+                    opponent_username=opponent.username
+                    if opponent is not None
+                    else str(opponent_id),
+                    has_complaint=match.id in reported_match_ids,
+                    created_at=match.created_at,
+                    finished_at=match.finished_at,
+                )
+            )
+
+        return MatchHistoryResponseDTO(
+            page=page,
+            page_size=page_size,
+            total_items=total_items,
+            total_pages=total_pages,
+            items=items,
         )

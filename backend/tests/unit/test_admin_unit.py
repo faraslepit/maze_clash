@@ -152,6 +152,9 @@ class _FakeComplaintRepo(IComplaintRepository):
                 count += 1
         return count
 
+    async def list_reported_match_ids(self, reporter_id: UUID) -> set[UUID]:
+        return set()
+
 
 class _FakeAuditRepo(IAuditRepository):
     def __init__(self) -> None:

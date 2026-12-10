@@ -127,6 +127,10 @@ class IComplaintRepository(ABC):
     async def release_by_moderator(self, mod_id: UUID) -> int:
         """Return all IN_REVIEW complaints held by mod_id back to SUBMITTED."""
 
+    @abstractmethod
+    async def list_reported_match_ids(self, reporter_id: UUID) -> set[UUID]:
+        """Return set of match IDs already reported by reporter_id."""
+
 
 class IAuditRepository(ABC):
     """Abstract append-only repository interface for AuditLog."""

@@ -111,6 +111,7 @@ def get_auth_service(
 def get_rating_service(
     match_repo: Annotated[IMatchRepository, Depends(get_match_repository)],
     user_repo: Annotated[IUserRepository, Depends(get_user_repository)],
+    complaint_repo: Annotated[IComplaintRepository, Depends(get_complaint_repository)],
     leaderboard_cache: Annotated[ILeaderboardCache, Depends(get_leaderboard_cache)],
 ) -> RatingService:
     """Provide RatingService with repositories and leaderboard cache."""
@@ -118,6 +119,7 @@ def get_rating_service(
         match_repo=match_repo,
         user_repo=user_repo,
         leaderboard_cache=leaderboard_cache,
+        complaint_repo=complaint_repo,
     )
 
 

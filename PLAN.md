@@ -450,7 +450,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_admin_unit.py tests/integration/test_admin_api.py -q && cd ../frontend && npm test -- --run src/tests/ModerationAndAdmin.test.tsx`
   - **Критерий готовности:** Все 5 административных UC работают, необратимые действия пишутся в `audit_logs`, админ не может вмешаться в активный матч.
 
-- [ ] **Шаг 5.5. История сыгранных партий (`ФТ-11`, `UC-20`, `СЦ-14` — делается последней в функционале v1)**
+- [x] **Шаг 5.5. История сыгранных партий (`ФТ-11`, `UC-20`, `СЦ-14` — делается последней в функционале v1)**
   - **Цель:** Реализовать желательное требование `ФТ-11` на базе полностью готовых модулей финализации (`5.1`), жалоб (`5.3`) и отмены результата (`5.4`): метод `SQLAlchemyMatchRepository.get_user_history` (только собственные завершённые/отменённые матчи `status IN ('FINISHED', 'CANCELLED')`, сортировка `finished_at DESC`), `RatingService.get_history`, роут `GET /api/matches/history` (`PLAYER`, `MODERATOR`) и экран `HistoryView` (таблица партий: дата, соперник, уровень, исход, начисленные очки, бейдж «Результат отменён» по `UC-18`/`UC-20`, кнопка «Пожаловаться» через `ComplaintModal` по `СЦ-14` А1 и сообщение при пустой истории по `СЦ-14` И1).
   - **Файлы:** `backend/app/infrastructure/db/repositories.py` (`get_user_history`), `backend/app/modules/rating/service.py` (`get_history`), `backend/app/gateway/routers/matches.py`, `frontend/src/views/HistoryView.tsx`, `frontend/src/App.tsx`, `backend/tests/integration/test_history_api.py`, `frontend/src/tests/HistoryView.test.tsx`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-11`, `UC-20`, `СЦ-14`, `UC-12` (`СЦ-14` А1), `UC-18` (отметка отмены), `architecture.pdf` табл. 3, табл. 9.
@@ -689,6 +689,10 @@ maze-clash/
 
 44. **`[ДОПУЩЕНИЕ №44]` Защита администраторов от взаимной блокировки/смены роли и запись аудита отмены матча (Шаг 5.4):**
     - `AdminService.set_block` и `AdminService.set_moderator` запрещают изменение статуса блокировки или роли самому себе и другим пользователям с ролью `ADMIN` (`403` по `Д-14` и безопасности админ-аккаунтов); при отмене результата (`UC-18`) `SQLAlchemyMatchRepository.cancel_and_revert_points` сохраняет исторические `p1_points`/`p2_points` в строке `matches` (переводя `status='CANCELLED'` с `cancelled_by` и `cancel_reason`), вычитает очки из `users.total_points` через `GREATEST(total_points - pts, 0)` и записывает `AuditLog(action='CANCEL_MATCH')` в той же транзакции.
+
+45. **`[ДОПУЩЕНИЕ №45]` Персональный исход `PersonalMatchOutcome` и признак `has_complaint` в истории партий (Шаг 5.5):**
+    - Для сохранения независимости модулей `app/modules/rating` и `app/modules/game_engine` в `rating/dto.py` определён `PersonalMatchOutcome` (`WIN`, `LOSS`, `DRAW`, `TECH_WIN`, `TECH_LOSS`, `ABORTED`), а `RatingService.get_history` вычисляет его и `points_delta` (`0` при `is_cancelled = True`) от лица текущего игрока.
+    - Признак `has_complaint` определяется через `IComplaintRepository.list_reported_match_ids(user_id)` (1 запрос `SELECT match_id FROM complaints WHERE reporter_id = :uid`), чтобы кнопка «Пожаловаться» в `HistoryView` сразу отражала уже поданную жалобу (с сохранением серверной защиты `409` в `POST /api/complaints`).
 
 ---
 

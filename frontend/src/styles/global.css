@@ -1126,6 +1126,37 @@ body::before {
   color: var(--text-ash);
 }
 
+/* История партий (шаг 5.5) */
+.history-panel {
+  width: 100%;
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.history-table td,
+.history-table th {
+  vertical-align: middle;
+}
+
+.history-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-cancelled-badge {
+  padding: 2px 6px;
+  border: 1px solid var(--accent-rust);
+  border-radius: 2px;
+  background-color: var(--accent-rust-dim);
+  color: var(--accent-rust-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .navbar__link,
   .tab-btn,

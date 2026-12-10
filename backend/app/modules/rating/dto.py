@@ -1,9 +1,10 @@
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.domain.enums import MatchOutcome, MatchStatus
+from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus
 
 
 class MatchFinalizationResultDTO(BaseModel):
@@ -74,3 +75,45 @@ class LeaderboardResponseDTO(BaseModel):
     total_pages: int
     items: list[LeaderboardEntryDTO]
     current_user: CurrentUserRankDTO | None = None
+
+
+class PersonalMatchOutcome(StrEnum):
+    """Per-player match outcome shown in match history (UC-20, Assumption 23)."""
+
+    WIN = "WIN"
+    LOSS = "LOSS"
+    DRAW = "DRAW"
+    TECH_WIN = "TECH_WIN"
+    TECH_LOSS = "TECH_LOSS"
+    ABORTED = "ABORTED"
+
+
+class MatchHistoryItemDTO(BaseModel):
+    """Single finished or cancelled match item in a player's history (UC-20)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    match_id: UUID
+    level: DifficultyLevel
+    status: MatchStatus
+    is_cancelled: bool
+    outcome: PersonalMatchOutcome
+    points_delta: int
+    cancel_reason: str | None = None
+    opponent_id: UUID
+    opponent_username: str
+    has_complaint: bool = False
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
+class MatchHistoryResponseDTO(BaseModel):
+    """Paginated response DTO for GET /api/matches/history (UC-20)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[MatchHistoryItemDTO]

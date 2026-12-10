@@ -1,5 +1,5 @@
 import ast
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -24,7 +24,7 @@ from app.domain.exceptions import (
 )
 from app.domain.repositories import IComplaintRepository, IMatchRepository, IUserRepository
 from app.modules.moderation.complaint_service import ComplaintService
-from app.modules.rating.dto import LeaderboardPageCacheDTO
+from app.modules.rating.dto import LeaderboardPageCacheDTO, PersonalMatchOutcome
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 from app.modules.rating.service import RatingService
 
@@ -75,7 +75,17 @@ class _FakeMatchRepository(IMatchRepository):
         raise NotImplementedError
 
     async def get_user_history(self, user_id: UUID) -> list[Match]:
-        raise NotImplementedError
+        items = [
+            m
+            for m in self._matches.values()
+            if (m.player1_id == user_id or m.player2_id == user_id)
+            and m.status in (MatchStatus.FINISHED, MatchStatus.CANCELLED)
+        ]
+        return sorted(
+            items,
+            key=lambda m: m.finished_at or m.created_at,
+            reverse=True,
+        )
 
 
 class _SpyLeaderboardCache:
@@ -293,6 +303,119 @@ def test_rating_module_has_no_framework_or_db_imports() -> None:
                 assert node.module.split(".")[0] not in forbidden, f"{py_file}: {node.module}"
 
 
+async def test_rating_get_history_outcomes_cancelled_and_pagination() -> None:
+    now = datetime.now(UTC)
+    p1 = User(
+        id=uuid4(),
+        username="hero_p1",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+    )
+    p2 = User(
+        id=uuid4(),
+        username="rival_p2",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+    )
+    m_win = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.EASY,
+        status=MatchStatus.FINISHED,
+        seed=1,
+        outcome=MatchOutcome.WIN,
+        winner_id=p1.id,
+        p1_points=3,
+        p2_points=0,
+        finished_at=now - timedelta(minutes=1),
+    )
+    m_tech_loss = Match(
+        id=uuid4(),
+        player1_id=p2.id,
+        player2_id=p1.id,
+        level=DifficultyLevel.MEDIUM,
+        status=MatchStatus.FINISHED,
+        seed=2,
+        outcome=MatchOutcome.TECH_WIN,
+        winner_id=p2.id,
+        p1_points=3,
+        p2_points=0,
+        finished_at=now - timedelta(minutes=2),
+    )
+    m_cancelled = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.HARD,
+        status=MatchStatus.CANCELLED,
+        seed=3,
+        outcome=MatchOutcome.DRAW,
+        p1_points=1,
+        p2_points=1,
+        cancelled_by=uuid4(),
+        cancel_reason="Exploit",
+        finished_at=now - timedelta(minutes=3),
+    )
+    m_running = Match(
+        id=uuid4(),
+        player1_id=p1.id,
+        player2_id=p2.id,
+        level=DifficultyLevel.EASY,
+        status=MatchStatus.RUNNING,
+        seed=4,
+    )
+
+    complaint_repo = _FakeComplaintRepo()
+    await complaint_repo.create(
+        Complaint(
+            id=uuid4(),
+            match_id=m_win.id,
+            reporter_id=p1.id,
+            accused_id=p2.id,
+            reason="Test",
+        )
+    )
+    service = RatingService(
+        match_repo=_FakeMatchRepository([m_win, m_tech_loss, m_cancelled, m_running]),
+        user_repo=_FakeModerationUserRepo([p1, p2]),
+        complaint_repo=complaint_repo,
+    )
+
+    with pytest.raises(ValidationError):
+        await service.get_history(p1.id, page=0)
+    with pytest.raises(ValidationError):
+        await service.get_history(p1.id, page=1, page_size=101)
+
+    p1_page1 = await service.get_history(p1.id, page=1, page_size=2)
+    assert p1_page1.total_items == 3
+    assert p1_page1.total_pages == 2
+    assert [i.match_id for i in p1_page1.items] == [m_win.id, m_tech_loss.id]
+    assert p1_page1.items[0].outcome == PersonalMatchOutcome.WIN
+    assert p1_page1.items[0].points_delta == 3
+    assert p1_page1.items[0].has_complaint is True
+    assert p1_page1.items[1].outcome == PersonalMatchOutcome.TECH_LOSS
+    assert p1_page1.items[1].points_delta == 0
+    assert p1_page1.items[1].has_complaint is False
+
+    p1_page2 = await service.get_history(p1.id, page=2, page_size=2)
+    assert len(p1_page2.items) == 1
+    assert p1_page2.items[0].is_cancelled is True
+    assert p1_page2.items[0].outcome == PersonalMatchOutcome.DRAW
+    assert p1_page2.items[0].points_delta == 0
+    assert p1_page2.items[0].cancel_reason == "Exploit"
+
+    # Perspective of p2 on m_win (LOSS) and m_tech_loss (TECH_WIN)
+    p2_hist = await service.get_history(p2.id, page=1, page_size=10)
+    assert [i.outcome for i in p2_hist.items] == [
+        PersonalMatchOutcome.LOSS,
+        PersonalMatchOutcome.TECH_WIN,
+        PersonalMatchOutcome.DRAW,
+    ]
+
+
 async def test_rating_get_leaderboard_cache_miss_then_hit_and_validation() -> None:
     u1 = User(
         id=uuid4(),
@@ -404,6 +527,9 @@ class _FakeComplaintRepo(IComplaintRepository):
                 c.return_to_queue()
                 count += 1
         return count
+
+    async def list_reported_match_ids(self, reporter_id: UUID) -> set[UUID]:
+        return {c.match_id for c in self._items.values() if c.reporter_id == reporter_id}
 
 
 class _FakeModerationUserRepo(_FakeUserLeaderboardRepo):

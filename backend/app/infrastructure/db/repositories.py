@@ -471,7 +471,48 @@ class SQLAlchemyMatchRepository(IMatchRepository):
         ]
 
     async def get_user_history(self, user_id: UUID) -> list[Match]:
-        raise NotImplementedError("Implemented in Step 5.5")
+        stmt = (
+            select(
+                MatchModel.id,
+                MatchModel.player1_id,
+                MatchModel.player2_id,
+                MatchModel.level,
+                MatchModel.status,
+                MatchModel.outcome,
+                MatchModel.winner_id,
+                MatchModel.p1_points,
+                MatchModel.p2_points,
+                MatchModel.cancelled_by,
+                MatchModel.cancel_reason,
+                MatchModel.created_at,
+                MatchModel.finished_at,
+            )
+            .where(
+                or_(MatchModel.player1_id == user_id, MatchModel.player2_id == user_id),
+                MatchModel.status.in_([MatchStatus.FINISHED.value, MatchStatus.CANCELLED.value]),
+            )
+            .order_by(MatchModel.finished_at.desc().nulls_last(), MatchModel.created_at.desc())
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            Match(
+                id=row.id,
+                player1_id=row.player1_id,
+                player2_id=row.player2_id,
+                level=DifficultyLevel(row.level),
+                status=MatchStatus(row.status),
+                seed=0,
+                outcome=MatchOutcome(row.outcome) if row.outcome is not None else None,
+                winner_id=row.winner_id,
+                p1_points=row.p1_points,
+                p2_points=row.p2_points,
+                cancelled_by=row.cancelled_by,
+                cancel_reason=row.cancel_reason,
+                created_at=row.created_at,
+                finished_at=row.finished_at,
+            )
+            for row in rows
+        ]
 
 
 class SQLAlchemyComplaintRepository(IComplaintRepository):
@@ -625,6 +666,10 @@ class SQLAlchemyComplaintRepository(IComplaintRepository):
         )
         result = await self._session.execute(stmt)
         return int(result.rowcount or 0)
+
+    async def list_reported_match_ids(self, reporter_id: UUID) -> set[UUID]:
+        stmt = select(ComplaintModel.match_id).where(ComplaintModel.reporter_id == reporter_id)
+        return set((await self._session.execute(stmt)).scalars().all())
 
 
 class SQLAlchemyAuditRepository(IAuditRepository):
