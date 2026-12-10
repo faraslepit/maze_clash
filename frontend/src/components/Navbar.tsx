@@ -35,14 +35,24 @@ export function Navbar() {
                 Панель администратора
               </Link>
             ) : (
-              <Link
-                to="/lobby"
-                className={`navbar__link ${
-                  location.pathname.startsWith('/lobby') ? 'navbar__link--active' : ''
-                }`}
-              >
-                Лобби
-              </Link>
+              <>
+                <Link
+                  to="/lobby"
+                  className={`navbar__link ${
+                    location.pathname.startsWith('/lobby') ? 'navbar__link--active' : ''
+                  }`}
+                >
+                  Лобби
+                </Link>
+                <Link
+                  to="/leaderboard"
+                  className={`navbar__link ${
+                    location.pathname.startsWith('/leaderboard') ? 'navbar__link--active' : ''
+                  }`}
+                >
+                  Лидерборд
+                </Link>
+              </>
             )}
           </nav>
         )}

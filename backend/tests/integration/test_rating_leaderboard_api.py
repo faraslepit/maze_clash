@@ -8,11 +8,12 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import uvicorn
 import websockets
 from redis.asyncio import Redis
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token
@@ -23,6 +24,7 @@ from app.infrastructure.db.repositories import (
     SQLAlchemyUserRepository,
 )
 from app.infrastructure.db.session import get_async_engine, get_session_maker
+from app.infrastructure.redis.adapters import RedisCacheAndQueueAdapter
 from app.infrastructure.redis.client import create_redis_client
 from app.main import create_app
 from app.modules.game_engine.config import MatchConfig
@@ -595,3 +597,304 @@ async def test_finalize_ws_match_win_and_draw_updates_db_and_notifies_points_del
 
         assert u1.total_points == 4
         assert u2.total_points == 1
+
+
+@asynccontextmanager
+async def _leaderboard_http_env() -> AsyncIterator[dict[str, Any]]:
+    base = get_settings()
+    key_prefix = f"test_lb_{uuid4().hex[:12]}"
+    test_redis_url = _build_isolated_test_redis_url()
+
+    settings_data = base.model_dump()
+    settings_data.update(
+        {
+            "redis_url": test_redis_url,
+            "redis_key_prefix": key_prefix,
+            "redis_leaderboard_ttl_sec": 60,
+        }
+    )
+    test_settings = Settings.model_validate(settings_data)
+    app = create_app(settings=test_settings)
+
+    engine = get_async_engine()
+    session_maker = get_session_maker(engine)
+    redis_client = create_redis_client(test_redis_url)
+    cache_adapter = RedisCacheAndQueueAdapter(
+        redis_client,
+        key_prefix=key_prefix,
+        index_ttl_sec=test_settings.redis_queue_index_ttl_sec,
+        leaderboard_ttl_sec=test_settings.redis_leaderboard_ttl_sec,
+    )
+
+    app.state.db_engine = engine
+    app.state.db_session_maker = session_maker
+    app.state.redis_client = redis_client
+    app.state.leaderboard_cache = cache_adapter
+
+    created_user_ids: list[UUID] = []
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        try:
+            yield {
+                "app": app,
+                "client": client,
+                "engine": engine,
+                "session_maker": session_maker,
+                "redis_client": redis_client,
+                "cache_adapter": cache_adapter,
+                "created_user_ids": created_user_ids,
+            }
+        finally:
+            keys = [k async for k in redis_client.scan_iter(match=f"{key_prefix}:*")]
+            if keys:
+                await redis_client.delete(*keys)
+            await redis_client.aclose()
+
+            if created_user_ids:
+                async with session_maker() as cleanup:
+                    await cleanup.execute(
+                        text(
+                            "DELETE FROM matches "
+                            "WHERE player1_id = ANY(:uids) OR player2_id = ANY(:uids)"
+                        ),
+                        {"uids": created_user_ids},
+                    )
+                    await cleanup.execute(
+                        text("DELETE FROM users WHERE id = ANY(:uids)"),
+                        {"uids": created_user_ids},
+                    )
+                    await cleanup.commit()
+            await engine.dispose()
+
+
+async def _create_custom_user(
+    session_maker: Any,
+    created_user_ids: list[UUID],
+    *,
+    username: str,
+    role: UserRole = UserRole.PLAYER,
+    status: UserStatus = UserStatus.ACTIVE,
+    total_points: int = 0,
+) -> UserModel:
+    user = UserModel(
+        id=uuid4(),
+        username=username,
+        password_hash="argon2id$test",
+        role=role.value,
+        status=status.value,
+        total_points=total_points,
+    )
+    async with session_maker() as session:
+        session.add(user)
+        await session.commit()
+    created_user_ids.append(user.id)
+    return user
+
+
+async def test_leaderboard_sorting_pagination_exclusions_and_newbie_rank() -> None:
+    async with _leaderboard_http_env() as env:
+        client: httpx.AsyncClient = env["client"]
+        session_maker = env["session_maker"]
+        created_ids = env["created_user_ids"]
+        suffix = uuid4().hex[:6]
+
+        p_top = await _create_custom_user(
+            session_maker, created_ids, username=f"top_{suffix}", total_points=12
+        )
+        p_tie_a = await _create_custom_user(
+            session_maker, created_ids, username=f"aaa_{suffix}", total_points=5
+        )
+        p_tie_b = await _create_custom_user(
+            session_maker, created_ids, username=f"bbb_{suffix}", total_points=5
+        )
+        p_mod = await _create_custom_user(
+            session_maker,
+            created_ids,
+            username=f"mod_{suffix}",
+            role=UserRole.MODERATOR,
+            total_points=3,
+        )
+        p_newbie = await _create_custom_user(
+            session_maker, created_ids, username=f"newbie_{suffix}", total_points=0
+        )
+        # Must be excluded from leaderboard
+        p_blocked = await _create_custom_user(
+            session_maker,
+            created_ids,
+            username=f"blocked_{suffix}",
+            status=UserStatus.BLOCKED,
+            total_points=999,
+        )
+        p_admin = await _create_custom_user(
+            session_maker,
+            created_ids,
+            username=f"admin_{suffix}",
+            role=UserRole.ADMIN,
+            total_points=999,
+        )
+
+        # Newbie (rank 5) requests page 1 with page_size=2 -> sees top 2 AND own rank=5
+        token_newbie = create_access_token(p_newbie.id, UserRole.PLAYER)
+        resp_p1 = await client.get(
+            "/api/leaderboard?page=1&page_size=2",
+            headers={"Authorization": f"Bearer {token_newbie}"},
+        )
+        assert resp_p1.status_code == 200
+        body_p1 = resp_p1.json()
+        assert body_p1["page"] == 1
+        assert body_p1["page_size"] == 2
+        assert body_p1["total_items"] == 5
+        assert body_p1["total_pages"] == 3
+        assert [i["user_id"] for i in body_p1["items"]] == [str(p_top.id), str(p_tie_a.id)]
+        assert [i["rank"] for i in body_p1["items"]] == [1, 2]
+        assert body_p1["current_user"] == {
+            "user_id": str(p_newbie.id),
+            "username": p_newbie.username,
+            "total_points": 0,
+            "rank": 5,
+        }
+
+        # Page 2 -> tie-break bbb (5 pts) then mod (3 pts)
+        resp_p2 = await client.get(
+            "/api/leaderboard?page=2&page_size=2",
+            headers={"Authorization": f"Bearer {token_newbie}"},
+        )
+        assert resp_p2.status_code == 200
+        body_p2 = resp_p2.json()
+        assert [i["user_id"] for i in body_p2["items"]] == [str(p_tie_b.id), str(p_mod.id)]
+        assert [i["rank"] for i in body_p2["items"]] == [3, 4]
+
+        # Page 3 -> newbie (0 pts), blocked and admin never appear
+        resp_p3 = await client.get(
+            "/api/leaderboard?page=3&page_size=2",
+            headers={"Authorization": f"Bearer {token_newbie}"},
+        )
+        assert resp_p3.status_code == 200
+        body_p3 = resp_p3.json()
+        assert [i["user_id"] for i in body_p3["items"]] == [str(p_newbie.id)]
+        all_ids = {i["user_id"] for i in body_p1["items"] + body_p2["items"] + body_p3["items"]}
+        assert str(p_blocked.id) not in all_ids
+        assert str(p_admin.id) not in all_ids
+
+
+async def test_leaderboard_rbac_access_control() -> None:
+    async with _leaderboard_http_env() as env:
+        client: httpx.AsyncClient = env["client"]
+        session_maker = env["session_maker"]
+        created_ids = env["created_user_ids"]
+        suffix = uuid4().hex[:6]
+
+        player = await _create_custom_user(
+            session_maker, created_ids, username=f"pl_{suffix}", role=UserRole.PLAYER
+        )
+        moderator = await _create_custom_user(
+            session_maker, created_ids, username=f"md_{suffix}", role=UserRole.MODERATOR
+        )
+        admin = await _create_custom_user(
+            session_maker, created_ids, username=f"ad_{suffix}", role=UserRole.ADMIN
+        )
+        blocked = await _create_custom_user(
+            session_maker,
+            created_ids,
+            username=f"bl_{suffix}",
+            role=UserRole.PLAYER,
+            status=UserStatus.BLOCKED,
+        )
+
+        # Guest -> 401
+        unauth = await client.get("/api/leaderboard")
+        assert unauth.status_code == 401
+
+        # ADMIN -> 403 (Table 3)
+        admin_resp = await client.get(
+            "/api/leaderboard",
+            headers={"Authorization": f"Bearer {create_access_token(admin.id, UserRole.ADMIN)}"},
+        )
+        assert admin_resp.status_code == 403
+
+        # BLOCKED -> 403
+        blocked_resp = await client.get(
+            "/api/leaderboard",
+            headers={"Authorization": f"Bearer {create_access_token(blocked.id, UserRole.PLAYER)}"},
+        )
+        assert blocked_resp.status_code == 403
+
+        # PLAYER & MODERATOR -> 200
+        for uid, role in ((player.id, UserRole.PLAYER), (moderator.id, UserRole.MODERATOR)):
+            ok_resp = await client.get(
+                "/api/leaderboard",
+                headers={"Authorization": f"Bearer {create_access_token(uid, role)}"},
+            )
+            assert ok_resp.status_code == 200
+
+
+async def test_leaderboard_redis_cache_hit_and_invalidation_after_finalize_match() -> None:
+    async with _leaderboard_http_env() as env:
+        client: httpx.AsyncClient = env["client"]
+        engine = env["engine"]
+        session_maker = env["session_maker"]
+        redis_client: Redis = env["redis_client"]
+        cache_adapter: RedisCacheAndQueueAdapter = env["cache_adapter"]
+        created_ids = env["created_user_ids"]
+        suffix = uuid4().hex[:6]
+
+        p1 = await _create_custom_user(
+            session_maker, created_ids, username=f"c1_{suffix}", total_points=1
+        )
+        p2 = await _create_custom_user(
+            session_maker, created_ids, username=f"c2_{suffix}", total_points=2
+        )
+        match_row = await _create_match_row(session_maker, p1.id, p2.id, status=MatchStatus.RUNNING)
+        token = create_access_token(p1.id, UserRole.PLAYER)
+
+        # 1. Cache miss -> populates v0 page key in Redis
+        r1 = await client.get(
+            "/api/leaderboard?page=1&page_size=20",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r1.status_code == 200
+        assert [i["user_id"] for i in r1.json()["items"]] == [str(p2.id), str(p1.id)]
+        assert await redis_client.get(cache_adapter.leaderboard_page_key(0, 1, 20)) is not None
+
+        # 2. Cache hit -> verify no list_leaderboard SQL (COUNT + OFFSET/LIMIT) runs
+        executed_sql: list[str] = []
+
+        @event.listens_for(engine.sync_engine, "before_cursor_execute")
+        def _record_sql(
+            _conn: Any, _cursor: Any, statement: str, *_args: Any, **_kwargs: Any
+        ) -> None:
+            executed_sql.append(statement)
+
+        try:
+            r2 = await client.get(
+                "/api/leaderboard?page=1&page_size=20",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert r2.status_code == 200
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", _record_sql)
+
+        assert not any("OFFSET" in stmt.upper() for stmt in executed_sql)
+
+        # 3. Finalize match (p1 wins +3 -> 4 pts vs p2 2 pts) -> INCR version -> immediate refresh
+        async with session_maker() as fin_session:
+            rating_service = RatingService(
+                match_repo=SQLAlchemyMatchRepository(fin_session),
+                leaderboard_cache=cache_adapter,
+                commit=fin_session.commit,
+            )
+            await rating_service.finalize_match(match_row.id, MatchOutcome.WIN, p1.id)
+
+        version_val = await redis_client.get(cache_adapter.leaderboard_version_key())
+        assert version_val is not None and int(version_val) >= 1
+
+        r3 = await client.get(
+            "/api/leaderboard?page=1&page_size=20",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r3.status_code == 200
+        items3 = r3.json()["items"]
+        assert [i["user_id"] for i in items3] == [str(p1.id), str(p2.id)]
+        assert items3[0]["total_points"] == 4
+        assert r3.json()["current_user"]["rank"] == 1
+        assert r3.json()["current_user"]["total_points"] == 4

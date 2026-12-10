@@ -2,6 +2,7 @@ import type {
   ApiErrorDetail,
   ApiErrorPayload,
   AuthResultDTO,
+  LeaderboardResponseDTO,
   LoginRequest,
   RegisterRequest,
   UserDTO,
@@ -178,6 +179,16 @@ export class ApiClient {
 
   me(): Promise<UserDTO> {
     return this.request<UserDTO>('/api/auth/me', {
+      method: 'GET',
+    });
+  }
+
+  getLeaderboard(page = 1, pageSize = 20): Promise<LeaderboardResponseDTO> {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return this.request<LeaderboardResponseDTO>(`/api/leaderboard?${params.toString()}`, {
       method: 'GET',
     });
   }

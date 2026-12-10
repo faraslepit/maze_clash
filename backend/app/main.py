@@ -24,6 +24,7 @@ from app.domain.exceptions import (
 from app.gateway.dependencies import DatabaseMatchLifecycleHandler, MatchStarterAdapter
 from app.gateway.routers.auth import router as auth_router
 from app.gateway.routers.health import router as health_router
+from app.gateway.routers.leaderboard import router as leaderboard_router
 from app.gateway.routers.ws import router as ws_router
 from app.gateway.ws_manager import WebSocketConnectionManager
 from app.infrastructure.db.repositories import SQLAlchemyMatchRepository
@@ -33,7 +34,6 @@ from app.infrastructure.redis.client import create_redis_client
 from app.modules.game_engine.config import MatchConfig
 from app.modules.game_engine.manager import GameSessionManager
 from app.modules.matchmaking.service import MatchmakingService
-from app.modules.rating.ports import NoopLeaderboardCache
 
 logger = structlog.get_logger(__name__)
 
@@ -87,7 +87,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         heartbeat_timeout_sec=settings.ws_heartbeat_timeout_sec,
         send_timeout_sec=settings.ws_send_timeout_sec,
     )
-    leaderboard_cache = NoopLeaderboardCache()
+    queue_adapter = RedisCacheAndQueueAdapter(
+        redis_client,
+        key_prefix=settings.redis_key_prefix,
+        index_ttl_sec=settings.redis_queue_index_ttl_sec,
+        leaderboard_ttl_sec=settings.redis_leaderboard_ttl_sec,
+    )
+    leaderboard_cache = queue_adapter
     lifecycle_handler = DatabaseMatchLifecycleHandler(
         session_maker,
         leaderboard_cache=leaderboard_cache,
@@ -98,11 +104,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         lifecycle_handler=lifecycle_handler,
         config=match_config,
         send_timeout_sec=settings.ws_send_timeout_sec,
-    )
-    queue_adapter = RedisCacheAndQueueAdapter(
-        redis_client,
-        key_prefix=settings.redis_key_prefix,
-        index_ttl_sec=settings.redis_queue_index_ttl_sec,
     )
     match_starter = MatchStarterAdapter(
         session_manager=game_session_manager,
@@ -188,6 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(leaderboard_router)
     application.include_router(ws_router)
 
     @application.get("/metrics", include_in_schema=False)

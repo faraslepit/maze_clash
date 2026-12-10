@@ -39,10 +39,12 @@ class IUserRepository(ABC):
         """List users optionally filtered by username substring."""
 
     @abstractmethod
-    async def list_leaderboard(
-        self, page: int, page_size: int
-    ) -> tuple[list[User], int]:
+    async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
         """Return paginated active non-admin users ordered by points DESC, username ASC."""
+
+    @abstractmethod
+    async def get_leaderboard_rank(self, user_id: UUID) -> tuple[User, int] | None:
+        """Return (user, 1-based rank) in the unified leaderboard if eligible, else None."""
 
 
 class IMatchRepository(ABC):

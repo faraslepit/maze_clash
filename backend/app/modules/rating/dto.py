@@ -27,3 +27,50 @@ class MatchFinalizationResultDTO(BaseModel):
         if self.status == MatchStatus.CANCELLED:
             return {self.player1_id: 0, self.player2_id: 0}
         return {self.player1_id: self.p1_points, self.player2_id: self.p2_points}
+
+
+class LeaderboardEntryDTO(BaseModel):
+    """Single row in the unified leaderboard (UC-11)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rank: int
+    user_id: UUID
+    username: str
+    total_points: int
+
+
+class LeaderboardPageCacheDTO(BaseModel):
+    """User-agnostic cached page slice of the unified leaderboard."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[LeaderboardEntryDTO]
+
+
+class CurrentUserRankDTO(BaseModel):
+    """Authenticated player's standing in the unified leaderboard."""
+
+    model_config = ConfigDict(frozen=True)
+
+    user_id: UUID
+    username: str
+    total_points: int
+    rank: int
+
+
+class LeaderboardResponseDTO(BaseModel):
+    """Full response DTO for GET /api/leaderboard (UC-11, СЦ-08)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    items: list[LeaderboardEntryDTO]
+    current_user: CurrentUserRankDTO | None = None

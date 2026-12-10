@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "maze_clash"
     redis_queue_index_ttl_sec: int = Field(default=3600, gt=0)
+    redis_leaderboard_ttl_sec: int = Field(default=60, gt=0)
     redis_test_db: int = Field(default=1, ge=0)
 
     jwt_secret_key: str = Field(..., min_length=1)

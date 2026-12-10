@@ -426,7 +426,7 @@ maze-clash/
   - **Команда проверки:** `cd backend && pytest tests/unit/test_rating_and_moderation_unit.py -k rating && pytest tests/integration/test_rating_leaderboard_api.py -k finalize -q`
   - **Критерий готовности:** Итоги всех четырёх исходов сохраняются в PostgreSQL ровно один раз в одной транзакции.
 
-- [ ] **Шаг 5.2. Единый лидерборд с кэшированием и инвалидацией в Redis (`ФТ-7`, `UC-11`, `СЦ-08`)**
+- [x] **Шаг 5.2. Единый лидерборд с кэшированием и инвалидацией в Redis (`ФТ-7`, `UC-11`, `СЦ-08`)**
   - **Цель:** Реализовать `SQLAlchemyUserRepository.list_leaderboard` (сортировка `total_points DESC, username ASC`, только `status='ACTIVE'` и `role IN ('PLAYER', 'MODERATOR')` `[ДОПУЩЕНИЕ №7]`, вычисление точного места текущего игрока в едином рейтинге даже если он не на текущей странице), версионированное кэширование в `RedisCacheAndQueueAdapter` (`INCR leaderboard:version` `[ДОПУЩЕНИЕ №8]`), `GET /api/leaderboard?page=1` (`PLAYER`, `MODERATOR`) и экран `LeaderboardView` (с выделением строки текущего игрока и показом его места, `0` очков для новичков по `СЦ-08` А1).
   - **Файлы:** `backend/app/infrastructure/db/repositories.py`, `backend/app/infrastructure/redis/adapters.py`, `backend/app/modules/rating/service.py`, `backend/app/gateway/routers/leaderboard.py`, `frontend/src/views/LeaderboardView.tsx`, `frontend/src/App.tsx`, `frontend/src/tests/LeaderboardView.test.tsx`, `backend/tests/integration/test_rating_leaderboard_api.py`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-7`, `UC-11`, `СЦ-08`, `Д-09` (аналитика), `architecture.pdf` 3.1.3, 3.2.1, табл. 3.
@@ -679,6 +679,9 @@ maze-clash/
 41. **`[ДОПУЩЕНИЕ №41]` Блокирующая идемпотентность `save_with_points`, порядок блокировок и колбэк коммита в `RatingService` (Шаг 5.1):**
     - Для гарантии ACID-атомарности и защиты от двойного начисления при конкурентных вызовах `SQLAlchemyMatchRepository.save_with_points` выполняет `SELECT ... FOR UPDATE` (с `populate_existing=True`), проверяет статус (`RUNNING`/`PAUSED` → `FINISHED`, при `FINISHED`/`CANCELLED` возвращает текущую запись без изменения `users.total_points`) и обновляет `users.total_points` через `SQLAlchemyUserRepository.add_points` в детерминированном порядке `user_id` (для исключения взаимоблокировок).
     - `RatingService` принимает опциональный колбэк `commit: Callable[[], Awaitable[None]] | None` (в `DatabaseMatchLifecycleHandler.on_match_finished` передаётся `session.commit`), что позволяет вызывать `await self._leaderboard_cache.invalidate()` строго **после** успешного коммита транзакции без импорта `sqlalchemy` в `app/modules/rating`. При `CANCELLED` возвращается `{player1_id: 0, player2_id: 0}` без побочных эффектов.
+
+42. **`[ДОПУЩЕНИЕ №42]` Разделение кэшируемой страницы лидерборда и персонального ранга (Шаг 5.2):**
+    - В Redis кэшируется только пользовательски-независимая страница `LeaderboardPageCacheDTO` (`{prefix}:leaderboard:v{version}:page:{page}:size:{page_size}`, `TTL = redis_leaderboard_ttl_sec = 60` с), а персональный блок `current_user` (`rank` и `total_points`) вычисляется для авторизованного пользователя отдельно через `SQLAlchemyUserRepository.get_leaderboard_rank`. При временной недоступности Redis адаптер логирует предупреждение и мягко деградирует к БД без падения `GET /api/leaderboard`.
 
 ---
 

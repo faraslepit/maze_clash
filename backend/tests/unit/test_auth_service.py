@@ -186,6 +186,9 @@ class _InMemoryUserRepo(IUserRepository):
     async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
         raise NotImplementedError
 
+    async def get_leaderboard_rank(self, user_id: UUID) -> tuple[User, int] | None:
+        raise NotImplementedError
+
 
 async def test_sc01_register_success_and_ignores_extra_role_fields() -> None:
     repo = _InMemoryUserRepo()

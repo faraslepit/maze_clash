@@ -134,3 +134,26 @@ export type WsOutgoingEvent =
   | { type: 'queue.join'; payload: { level: DifficultyLevel } }
   | { type: 'queue.leave'; payload: { level?: DifficultyLevel } }
   | { type: 'turn.move'; payload: { match_id: string; direction: Direction } };
+
+export interface LeaderboardEntryDTO {
+  rank: number;
+  user_id: string;
+  username: string;
+  total_points: number;
+}
+
+export interface CurrentUserRankDTO {
+  user_id: string;
+  username: string;
+  total_points: number;
+  rank: number;
+}
+
+export interface LeaderboardResponseDTO {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  items: LeaderboardEntryDTO[];
+  current_user: CurrentUserRankDTO | null;
+}

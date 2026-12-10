@@ -5,10 +5,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.domain.entities import Match
-from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus
+from app.domain.entities import Match, User
+from app.domain.enums import DifficultyLevel, MatchOutcome, MatchStatus, UserRole, UserStatus
 from app.domain.exceptions import NotFoundError, ValidationError
-from app.domain.repositories import IMatchRepository
+from app.domain.repositories import IMatchRepository, IUserRepository
+from app.modules.rating.dto import LeaderboardPageCacheDTO
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 from app.modules.rating.service import RatingService
 
@@ -65,12 +66,77 @@ class _FakeMatchRepository(IMatchRepository):
 class _SpyLeaderboardCache:
     def __init__(self, event_log: list[str] | None = None) -> None:
         self.invalidate_calls: int = 0
+        self.get_calls: int = 0
+        self.set_calls: int = 0
+        self._pages: dict[tuple[int, int], LeaderboardPageCacheDTO] = {}
         self._event_log = event_log
+
+    async def get_page(self, page: int, page_size: int) -> LeaderboardPageCacheDTO | None:
+        self.get_calls += 1
+        return self._pages.get((page, page_size))
+
+    async def set_page(self, page_dto: LeaderboardPageCacheDTO) -> None:
+        self.set_calls += 1
+        self._pages[(page_dto.page, page_dto.page_size)] = page_dto
 
     async def invalidate(self) -> None:
         self.invalidate_calls += 1
+        self._pages.clear()
         if self._event_log is not None:
             self._event_log.append("invalidate")
+
+
+class _FakeUserLeaderboardRepo(IUserRepository):
+    def __init__(self, users: list[User]) -> None:
+        self._users = users
+        self.list_calls: int = 0
+        self.rank_calls: int = 0
+
+    async def get_by_id(self, user_id: UUID) -> User | None:
+        return next((u for u in self._users if u.id == user_id), None)
+
+    async def get_by_login_ci(self, username: str) -> User | None:
+        raise NotImplementedError
+
+    async def create(self, user: User) -> User:
+        raise NotImplementedError
+
+    async def update_status(self, user_id: UUID, status: UserStatus) -> User:
+        raise NotImplementedError
+
+    async def update_role(self, user_id: UUID, role: UserRole) -> User:
+        raise NotImplementedError
+
+    async def list_users(self, query: str | None = None) -> list[User]:
+        raise NotImplementedError
+
+    async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
+        self.list_calls += 1
+        ordered = sorted(
+            [
+                u
+                for u in self._users
+                if u.status == UserStatus.ACTIVE and u.role in (UserRole.PLAYER, UserRole.MODERATOR)
+            ],
+            key=lambda u: (-u.total_points, u.username),
+        )
+        offset = (page - 1) * page_size
+        return ordered[offset : offset + page_size], len(ordered)
+
+    async def get_leaderboard_rank(self, user_id: UUID) -> tuple[User, int] | None:
+        self.rank_calls += 1
+        ordered = sorted(
+            [
+                u
+                for u in self._users
+                if u.status == UserStatus.ACTIVE and u.role in (UserRole.PLAYER, UserRole.MODERATOR)
+            ],
+            key=lambda u: (-u.total_points, u.username),
+        )
+        for idx, user in enumerate(ordered, start=1):
+            if user.id == user_id:
+                return user, idx
+        return None
 
 
 def _make_running_match(status: MatchStatus = MatchStatus.RUNNING) -> Match:
@@ -210,3 +276,66 @@ def test_rating_module_has_no_framework_or_db_imports() -> None:
                     assert alias.name.split(".")[0] not in forbidden, f"{py_file}: {alias.name}"
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split(".")[0] not in forbidden, f"{py_file}: {node.module}"
+
+
+async def test_rating_get_leaderboard_cache_miss_then_hit_and_validation() -> None:
+    u1 = User(
+        id=uuid4(),
+        username="alice",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+        total_points=12,
+    )
+    u2 = User(
+        id=uuid4(),
+        username="bob",
+        password_hash="",
+        role=UserRole.MODERATOR,
+        status=UserStatus.ACTIVE,
+        total_points=5,
+    )
+    u3 = User(
+        id=uuid4(),
+        username="newbie",
+        password_hash="",
+        role=UserRole.PLAYER,
+        status=UserStatus.ACTIVE,
+        total_points=0,
+    )
+    user_repo = _FakeUserLeaderboardRepo([u1, u2, u3])
+    match_repo = _FakeMatchRepository()
+    cache = _SpyLeaderboardCache()
+    service = RatingService(
+        match_repo=match_repo,
+        user_repo=user_repo,
+        leaderboard_cache=cache,
+    )
+
+    with pytest.raises(ValidationError):
+        await service.get_leaderboard(u1.id, page=0, page_size=20)
+    with pytest.raises(ValidationError):
+        await service.get_leaderboard(u1.id, page=1, page_size=0)
+    with pytest.raises(ValidationError):
+        await service.get_leaderboard(u1.id, page=1, page_size=101)
+
+    # First call -> cache miss -> loads from repo and writes to cache
+    first = await service.get_leaderboard(u3.id, page=1, page_size=2)
+    assert user_repo.list_calls == 1
+    assert cache.set_calls == 1
+    assert first.total_items == 3
+    assert first.total_pages == 2
+    assert [e.username for e in first.items] == ["alice", "bob"]
+    assert first.current_user is not None
+    assert first.current_user.user_id == u3.id
+    assert first.current_user.rank == 3
+    assert first.current_user.total_points == 0
+
+    # Second call -> cache hit -> no additional list_leaderboard call
+    second = await service.get_leaderboard(u2.id, page=1, page_size=2)
+    assert user_repo.list_calls == 1
+    assert cache.get_calls == 2
+    assert cache.set_calls == 1
+    assert second.current_user is not None
+    assert second.current_user.user_id == u2.id
+    assert second.current_user.rank == 2

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,7 +81,81 @@ class SQLAlchemyUserRepository(IUserRepository):
         raise NotImplementedError("Implemented in Iteration 5")
 
     async def list_leaderboard(self, page: int, page_size: int) -> tuple[list[User], int]:
-        raise NotImplementedError("Implemented in Iteration 5")
+        eligible = (
+            UserModel.status == UserStatus.ACTIVE.value,
+            UserModel.role.in_([UserRole.PLAYER.value, UserRole.MODERATOR.value]),
+        )
+        total_stmt = select(func.count(UserModel.id)).where(*eligible)
+        total_items = int((await self._session.execute(total_stmt)).scalar_one())
+
+        offset = (page - 1) * page_size
+        rows_stmt = (
+            select(
+                UserModel.id,
+                UserModel.username,
+                UserModel.role,
+                UserModel.status,
+                UserModel.total_points,
+                UserModel.created_at,
+            )
+            .where(*eligible)
+            .order_by(UserModel.total_points.desc(), UserModel.username.asc())
+            .limit(page_size)
+            .offset(offset)
+        )
+        rows = (await self._session.execute(rows_stmt)).all()
+        users = [
+            User(
+                id=row.id,
+                username=row.username,
+                password_hash="",
+                role=UserRole(row.role),
+                status=UserStatus(row.status),
+                total_points=row.total_points,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
+        return users, total_items
+
+    async def get_leaderboard_rank(self, user_id: UUID) -> tuple[User, int] | None:
+        eligible = (
+            UserModel.status == UserStatus.ACTIVE.value,
+            UserModel.role.in_([UserRole.PLAYER.value, UserRole.MODERATOR.value]),
+        )
+        user_stmt = select(
+            UserModel.id,
+            UserModel.username,
+            UserModel.role,
+            UserModel.status,
+            UserModel.total_points,
+            UserModel.created_at,
+        ).where(*eligible, UserModel.id == user_id)
+        row = (await self._session.execute(user_stmt)).one_or_none()
+        if row is None:
+            return None
+
+        ahead_stmt = select(func.count(UserModel.id)).where(
+            *eligible,
+            or_(
+                UserModel.total_points > row.total_points,
+                and_(
+                    UserModel.total_points == row.total_points,
+                    UserModel.username < row.username,
+                ),
+            ),
+        )
+        ahead_count = int((await self._session.execute(ahead_stmt)).scalar_one())
+        user = User(
+            id=row.id,
+            username=row.username,
+            password_hash="",
+            role=UserRole(row.role),
+            status=UserStatus(row.status),
+            total_points=row.total_points,
+            created_at=row.created_at,
+        )
+        return user, ahead_count + 1
 
     async def add_points(self, user_id: UUID, delta: int) -> int:
         """Atomically add delta points to user's total_points and return new total."""
@@ -175,11 +249,7 @@ class SQLAlchemyMatchRepository(IMatchRepository):
         """Mark stale RUNNING/PAUSED matches as FINISHED with outcome ABORTED on startup."""
         stmt = (
             update(MatchModel)
-            .where(
-                MatchModel.status.in_(
-                    [MatchStatus.RUNNING.value, MatchStatus.PAUSED.value]
-                )
-            )
+            .where(MatchModel.status.in_([MatchStatus.RUNNING.value, MatchStatus.PAUSED.value]))
             .values(
                 status=MatchStatus.FINISHED.value,
                 outcome=MatchOutcome.ABORTED.value,
@@ -219,9 +289,7 @@ class SQLAlchemyMatchRepository(IMatchRepository):
                 return self._to_domain(model)
 
             if model.status not in (MatchStatus.RUNNING.value, MatchStatus.PAUSED.value):
-                raise InvalidStateTransitionError(
-                    f"Cannot finish match from status {model.status}"
-                )
+                raise InvalidStateTransitionError(f"Cannot finish match from status {model.status}")
 
             if outcome in (MatchOutcome.WIN, MatchOutcome.TECH_WIN):
                 if winner_id not in (model.player1_id, model.player2_id):

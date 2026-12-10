@@ -6,7 +6,13 @@ import structlog
 from app.domain.enums import MatchOutcome, MatchStatus
 from app.domain.exceptions import NotFoundError, ValidationError
 from app.domain.repositories import IMatchRepository, IUserRepository
-from app.modules.rating.dto import MatchFinalizationResultDTO
+from app.modules.rating.dto import (
+    CurrentUserRankDTO,
+    LeaderboardEntryDTO,
+    LeaderboardPageCacheDTO,
+    LeaderboardResponseDTO,
+    MatchFinalizationResultDTO,
+)
 from app.modules.rating.ports import ILeaderboardCache, NoopLeaderboardCache
 
 logger = structlog.get_logger(__name__)
@@ -131,3 +137,60 @@ class RatingService:
         """Finalize match outcome, award points atomically, and return {user_id: delta}."""
         result = await self.finalize_match_details(match_id, outcome, winner_id)
         return result.to_points_map()
+
+    async def get_leaderboard(
+        self,
+        current_user_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> LeaderboardResponseDTO:
+        """Return paginated unified leaderboard (cached) and current player's exact rank."""
+        if page < 1:
+            raise ValidationError("Номер страницы должен быть >= 1")
+        if not (1 <= page_size <= 100):
+            raise ValidationError("Размер страницы должен быть от 1 до 100")
+        if self._user_repo is None:
+            raise RuntimeError("user_repo is required for leaderboard queries")
+
+        cached_page = await self._leaderboard_cache.get_page(page, page_size)
+        if cached_page is None:
+            users, total_items = await self._user_repo.list_leaderboard(page, page_size)
+            total_pages = max(1, (total_items + page_size - 1) // page_size)
+            start_rank = (page - 1) * page_size + 1
+            entries = [
+                LeaderboardEntryDTO(
+                    rank=start_rank + idx,
+                    user_id=user.id,
+                    username=user.username,
+                    total_points=user.total_points,
+                )
+                for idx, user in enumerate(users)
+            ]
+            cached_page = LeaderboardPageCacheDTO(
+                page=page,
+                page_size=page_size,
+                total_items=total_items,
+                total_pages=total_pages,
+                items=entries,
+            )
+            await self._leaderboard_cache.set_page(cached_page)
+
+        rank_entry = await self._user_repo.get_leaderboard_rank(current_user_id)
+        current_user: CurrentUserRankDTO | None = None
+        if rank_entry is not None:
+            ranked_user, rank = rank_entry
+            current_user = CurrentUserRankDTO(
+                user_id=ranked_user.id,
+                username=ranked_user.username,
+                total_points=ranked_user.total_points,
+                rank=rank,
+            )
+
+        return LeaderboardResponseDTO(
+            page=cached_page.page,
+            page_size=cached_page.page_size,
+            total_items=cached_page.total_items,
+            total_pages=cached_page.total_pages,
+            items=cached_page.items,
+            current_user=current_user,
+        )

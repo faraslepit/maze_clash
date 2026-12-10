@@ -15,7 +15,7 @@ from app.domain.exceptions import (
     ForbiddenError,
     UnauthorizedError,
 )
-from app.domain.repositories import IUserRepository
+from app.domain.repositories import IMatchRepository, IUserRepository
 from app.gateway.ws_manager import WebSocketConnectionManager
 from app.infrastructure.db.repositories import (
     SQLAlchemyMatchRepository,
@@ -63,11 +63,37 @@ def get_user_repository(
     return SQLAlchemyUserRepository(session)
 
 
+def get_match_repository(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> IMatchRepository:
+    """Provide SQLAlchemyMatchRepository bound to the current request session."""
+    return SQLAlchemyMatchRepository(session)
+
+
+def get_leaderboard_cache(request: Request) -> ILeaderboardCache:
+    """Provide configured ILeaderboardCache from app.state (Noop fallback in isolated tests)."""
+    cache = getattr(request.app.state, "leaderboard_cache", None)
+    return cache if cache is not None else NoopLeaderboardCache()
+
+
 def get_auth_service(
     user_repo: Annotated[IUserRepository, Depends(get_user_repository)],
 ) -> AuthService:
     """Provide AuthService with injected user repository."""
     return AuthService(user_repo)
+
+
+def get_rating_service(
+    match_repo: Annotated[IMatchRepository, Depends(get_match_repository)],
+    user_repo: Annotated[IUserRepository, Depends(get_user_repository)],
+    leaderboard_cache: Annotated[ILeaderboardCache, Depends(get_leaderboard_cache)],
+) -> RatingService:
+    """Provide RatingService with repositories and leaderboard cache."""
+    return RatingService(
+        match_repo=match_repo,
+        user_repo=user_repo,
+        leaderboard_cache=leaderboard_cache,
+    )
 
 
 async def get_current_user(

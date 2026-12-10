@@ -5,6 +5,7 @@ import { getHomePathForRole, useAuth } from './state/authContext';
 import { WsSessionProvider } from './state/wsSessionContext';
 import { AdminStubView } from './views/AdminStubView';
 import { AuthView } from './views/AuthView';
+import { LeaderboardView } from './views/LeaderboardView';
 import { LobbyView } from './views/LobbyView';
 import { MatchView } from './views/MatchView';
 
@@ -55,6 +56,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['PLAYER', 'MODERATOR']}>
                 <LobbyView />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leaderboard"
+            element={
+              <ProtectedRoute allowedRoles={['PLAYER', 'MODERATOR']}>
+                <LeaderboardView />
               </ProtectedRoute>
             }
           />
