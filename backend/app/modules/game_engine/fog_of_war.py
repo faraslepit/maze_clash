@@ -60,9 +60,7 @@ class FogOfWarService:
         y_max = min(maze.height - 1, center.y + effective_radius)
 
         return [
-            Position(x=x, y=y)
-            for y in range(y_min, y_max + 1)
-            for x in range(x_min, x_max + 1)
+            maze.position_at(x, y) for y in range(y_min, y_max + 1) for x in range(x_min, x_max + 1)
         ]
 
     def reveal(

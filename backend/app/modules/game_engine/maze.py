@@ -55,6 +55,16 @@ class MazeGrid:
     exit_pos: Position
     _walls: _BitMatrix
     _shortest_path_length: int | None = field(default=None, compare=False)
+    _position_cache: dict[tuple[int, int], Position] = field(
+        default_factory=dict,
+        compare=False,
+        repr=False,
+    )
+    _cell_dto_cache: dict[tuple[int, int], CellDTO] = field(
+        default_factory=dict,
+        compare=False,
+        repr=False,
+    )
 
     def __post_init__(self) -> None:
         if self.width < 2 or self.height < 2:
@@ -132,6 +142,17 @@ class MazeGrid:
                 result.append(Position(x=pos.x + dx, y=pos.y + dy))
         return result
 
+    def position_at(self, x: int, y: int) -> Position:
+        """Return a cached immutable Position for (x, y) inside the grid."""
+        key = (x, y)
+        cached = self._position_cache.get(key)
+        if cached is not None:
+            return cached
+        pos = Position(x=x, y=y)
+        if 0 <= x < self.width and 0 <= y < self.height:
+            self._position_cache[key] = pos
+        return pos
+
     def cell_walls(self, pos: Position) -> tuple[bool, bool, bool, bool]:
         """Return (wall_up, wall_down, wall_left, wall_right) flags for a cell."""
         return (
@@ -142,9 +163,13 @@ class MazeGrid:
         )
 
     def to_cell_dto(self, pos: Position) -> CellDTO:
-        """Build a CellDTO for the given cell without exposing grid internals."""
+        """Build or return a cached CellDTO for the given cell without exposing grid internals."""
+        key = (pos.x, pos.y)
+        cached = self._cell_dto_cache.get(key)
+        if cached is not None:
+            return cached
         wall_up, wall_down, wall_left, wall_right = self.cell_walls(pos)
-        return CellDTO(
+        dto = CellDTO(
             x=pos.x,
             y=pos.y,
             wall_up=wall_up,
@@ -153,6 +178,8 @@ class MazeGrid:
             wall_right=wall_right,
             is_exit=(pos == self.exit_pos),
         )
+        self._cell_dto_cache[key] = dto
+        return dto
 
     @classmethod
     def from_passages(
@@ -486,9 +513,7 @@ class MazeGenerator:
         modified = False
 
         for _ in range(max_attempts):
-            has_two, reachable, bridge = _check_two_edge_disjoint_routes(
-                adj, start_idx, exit_idx
-            )
+            has_two, reachable, bridge = _check_two_edge_disjoint_routes(adj, start_idx, exit_idx)
             if has_two:
                 self.last_used_fallback = False
                 if not modified:

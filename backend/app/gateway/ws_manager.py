@@ -12,12 +12,52 @@ import structlog
 from fastapi import WebSocket
 
 from app.core.metrics import WS_CONNECTIONS_TOTAL
-from app.modules.game_engine.dto import MatchStateDTO, PlayerOutcome
+from app.modules.game_engine.dto import CellDTO, MatchStateDTO, PlayerOutcome
 from app.modules.game_engine.ports import IMatchNotifier
 
 logger = structlog.get_logger(__name__)
 
 _PING_PAYLOAD_JSON = '{"type":"ping","payload":{}}'
+
+
+def _serialize_cell(cell: CellDTO) -> dict[str, Any]:
+    return {
+        "x": cell.x,
+        "y": cell.y,
+        "wall_up": cell.wall_up,
+        "wall_down": cell.wall_down,
+        "wall_left": cell.wall_left,
+        "wall_right": cell.wall_right,
+        "is_exit": cell.is_exit,
+    }
+
+
+def _serialize_match_state(state: MatchStateDTO) -> dict[str, Any]:
+    """Fast direct dict serialization matching MatchStateDTO.model_dump(mode='json')."""
+    return {
+        "match_id": str(state.match_id),
+        "position": {"x": state.position.x, "y": state.position.y},
+        "opponent_pos": (
+            None
+            if state.opponent_pos is None
+            else {"x": state.opponent_pos.x, "y": state.opponent_pos.y}
+        ),
+        "visible_cells": [_serialize_cell(cell) for cell in state.visible_cells],
+        "discovered_cells": (
+            None
+            if state.discovered_cells is None
+            else [_serialize_cell(cell) for cell in state.discovered_cells]
+        ),
+        "maze_width": state.maze_width,
+        "maze_height": state.maze_height,
+        "vision_radius": state.vision_radius,
+        "turn_number": state.turn_number,
+        "turn_deadline_utc": state.turn_deadline_utc.astimezone(UTC)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "waiting_for_opponent": state.waiting_for_opponent,
+        "status": state.status.value,
+    }
 
 
 @dataclass
@@ -144,8 +184,8 @@ class WebSocketConnectionManager(IMatchNotifier):
         payload: dict[str, Any],
     ) -> None:
         """Serialize and send a JSON event envelope to user_id without raising on failure."""
-        serialized = json.dumps({"type": event_type, "payload": payload})
-        await self._send_to_users([(user_id, serialized)], event_type)
+        serialized = json.dumps({"type": event_type, "payload": payload}, separators=(",", ":"))
+        await self._send_one(user_id, serialized, event_type)
 
     async def send_match_started(self, user_id: UUID, state: MatchStateDTO) -> None:
         await self.send_event(
@@ -153,7 +193,7 @@ class WebSocketConnectionManager(IMatchNotifier):
             "match.started",
             {
                 "match_id": str(state.match_id),
-                "state": state.model_dump(mode="json"),
+                "state": _serialize_match_state(state),
             },
         )
 
@@ -170,7 +210,7 @@ class WebSocketConnectionManager(IMatchNotifier):
             "turn.state",
             {
                 "match_id": str(state.match_id),
-                "state": state.model_dump(mode="json"),
+                "state": _serialize_match_state(state),
             },
         )
 
@@ -195,7 +235,7 @@ class WebSocketConnectionManager(IMatchNotifier):
             "player.reconnected",
             {
                 "match_id": str(state.match_id),
-                "state": state.model_dump(mode="json"),
+                "state": _serialize_match_state(state),
             },
         )
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+import multiprocessing
 import socket
 import time
 from collections.abc import AsyncIterator
@@ -47,7 +48,7 @@ async def _recv_until_types(
     ws: Any,
     required_types: set[str],
     *,
-    timeout: float = 10.0,
+    timeout: float = 15.0,
 ) -> list[dict[str, Any]]:
     collected: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -57,11 +58,113 @@ async def _recv_until_types(
         raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
         msg = json.loads(raw)
         if msg.get("type") == "ping":
-            await ws.send(json.dumps({"type": "pong", "payload": {}}))
+            await ws.send('{"type":"pong","payload":{}}')
             continue
         collected.append(msg)
         seen.add(str(msg.get("type")))
     return collected
+
+
+async def _run_200_clients_async(
+    ws_url: str,
+    tokens: list[str],
+    pair_levels: list[str],
+    turns_per_match: int,
+    ready_queue: Any,
+    start_event: Any,
+    done_queue: Any,
+    close_event: Any,
+) -> None:
+    directions = ("RIGHT", "DOWN", "LEFT", "UP")
+    player_count = len(tokens)
+
+    async def _connect(tok: str) -> Any:
+        return await websockets.connect(f"{ws_url}?token={tok}", open_timeout=15.0)
+
+    sockets = await asyncio.gather(*(_connect(t) for t in tokens))
+    try:
+
+        async def _send_queue_join(ws: Any, level_value: str) -> None:
+            await ws.send(json.dumps({"type": "queue.join", "payload": {"level": level_value}}))
+
+        await asyncio.gather(
+            *(_send_queue_join(sockets[idx], pair_levels[idx // 2]) for idx in range(player_count))
+        )
+
+        start_batches = await asyncio.gather(
+            *(_recv_until_types(ws, {"match.started"}, timeout=20.0) for ws in sockets)
+        )
+        match_ids = [
+            next(m for m in batch if m["type"] == "match.started")["payload"]["match_id"]
+            for batch in start_batches
+        ]
+        ready_queue.put({"status": "matched", "match_ids": match_ids})
+
+        started = await asyncio.to_thread(start_event.wait, 30.0)
+        if not started:
+            raise TimeoutError("Timed out waiting for start_event from coordinator")
+
+        for turn_idx in range(turns_per_match):
+            direction = directions[turn_idx % len(directions)]
+            expected_turn_number = turn_idx + 2
+
+            async def _play_turn(ws: Any, mid: str, move_dir: str) -> int:
+                await ws.send(
+                    json.dumps(
+                        {
+                            "type": "turn.move",
+                            "payload": {"match_id": mid, "direction": move_dir},
+                        }
+                    )
+                )
+                events = await _recv_until_types(ws, {"turn.accepted", "turn.state"}, timeout=15.0)
+                state_msg = next(m for m in events if m["type"] == "turn.state")
+                return int(state_msg["payload"]["state"]["turn_number"])
+
+            turn_numbers = await asyncio.gather(
+                *(
+                    _play_turn(sockets[idx], match_ids[idx], direction)
+                    for idx in range(player_count)
+                )
+            )
+            if not all(tn == expected_turn_number for tn in turn_numbers):
+                raise AssertionError(
+                    f"Turn number mismatch on round {turn_idx}: expected {expected_turn_number}"
+                )
+
+        done_queue.put({"status": "turns_done"})
+        await asyncio.to_thread(close_event.wait, 30.0)
+    finally:
+        await asyncio.gather(*(ws.close() for ws in sockets), return_exceptions=True)
+
+
+def _load_client_worker_entry(
+    ws_url: str,
+    tokens: list[str],
+    pair_levels: list[str],
+    turns_per_match: int,
+    ready_queue: Any,
+    start_event: Any,
+    done_queue: Any,
+    close_event: Any,
+) -> None:
+    """Run all 200 WebSocket load clients in an isolated OS process & event loop."""
+    try:
+        asyncio.run(
+            _run_200_clients_async(
+                ws_url=ws_url,
+                tokens=tokens,
+                pair_levels=pair_levels,
+                turns_per_match=turns_per_match,
+                ready_queue=ready_queue,
+                start_event=start_event,
+                done_queue=done_queue,
+                close_event=close_event,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        ready_queue.put({"status": "error", "error": repr(exc)})
+        done_queue.put({"status": "error", "error": repr(exc)})
 
 
 @asynccontextmanager
@@ -146,7 +249,6 @@ async def test_100_concurrent_matches_under_200ms_and_zero_sql_redis_in_ticks() 
     player_count = match_count * 2
     turns_per_match = 6
     expected_ticks = match_count * turns_per_match
-    directions = ("RIGHT", "DOWN", "LEFT", "UP")
 
     async with _running_load_server() as env:
         app = env["app"]
@@ -185,43 +287,45 @@ async def test_100_concurrent_matches_under_200ms_and_zero_sql_redis_in_ticks() 
         created_ids.extend(u.id for u in users)
         tokens = [create_access_token(u.id, UserRole.PLAYER) for u in users]
 
-        # Assign difficulty levels across 100 pairs (easy / medium / hard)
-        pair_levels: list[DifficultyLevel] = [
+        pair_levels: list[str] = [
             (
-                DifficultyLevel.EASY
+                DifficultyLevel.EASY.value
                 if i < 34
-                else DifficultyLevel.MEDIUM
+                else DifficultyLevel.MEDIUM.value
                 if i < 67
-                else DifficultyLevel.HARD
+                else DifficultyLevel.HARD.value
             )
             for i in range(match_count)
         ]
 
-        # Open 200 concurrent WebSocket connections
-        async def _connect(tok: str) -> Any:
-            return await websockets.connect(f"{ws_url}?token={tok}", open_timeout=15.0)
+        # Run the 200 WS load-generator clients in an isolated OS process so they never
+        # contend with the 1-worker Uvicorn server for the same GIL or asyncio event loop.
+        mp_ctx = multiprocessing.get_context("spawn")
+        ready_queue = mp_ctx.Queue()
+        done_queue = mp_ctx.Queue()
+        start_event = mp_ctx.Event()
+        close_event = mp_ctx.Event()
 
-        sockets = await asyncio.gather(*(_connect(t) for t in tokens))
+        worker = mp_ctx.Process(
+            target=_load_client_worker_entry,
+            args=(
+                ws_url,
+                tokens,
+                pair_levels,
+                turns_per_match,
+                ready_queue,
+                start_event,
+                done_queue,
+                close_event,
+            ),
+            daemon=True,
+        )
+        worker.start()
 
         try:
-            # All 200 clients join matchmaking queues across easy/medium/hard -> 100 matches
-            async def _send_queue_join(ws: Any, level: DifficultyLevel) -> None:
-                await ws.send(json.dumps({"type": "queue.join", "payload": {"level": level.value}}))
-
-            await asyncio.gather(
-                *(
-                    _send_queue_join(sockets[idx], pair_levels[idx // 2])
-                    for idx in range(player_count)
-                )
-            )
-
-            start_batches = await asyncio.gather(
-                *(_recv_until_types(ws, {"match.started"}, timeout=20.0) for ws in sockets)
-            )
-            match_ids = [
-                next(m for m in batch if m["type"] == "match.started")["payload"]["match_id"]
-                for batch in start_batches
-            ]
+            ready_msg = await asyncio.to_thread(ready_queue.get, True, 45.0)
+            assert ready_msg.get("status") == "matched", f"Client worker setup failed: {ready_msg}"
+            match_ids: list[str] = ready_msg["match_ids"]
             assert len(set(match_ids)) == match_count
             assert len(app.state.game_session_manager.active_matches) == match_count
             assert app.state.ws_manager.active_connections_count() == player_count
@@ -245,33 +349,9 @@ async def test_100_concurrent_matches_under_200ms_and_zero_sql_redis_in_ticks() 
             app.state.redis_client.execute_command = _counting_redis
 
             try:
-                for turn_idx in range(turns_per_match):
-                    direction = directions[turn_idx % len(directions)]
-                    expected_turn_number = turn_idx + 2
-
-                    async def _play_turn(ws: Any, mid: str, move_dir: str) -> int:
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "type": "turn.move",
-                                    "payload": {"match_id": mid, "direction": move_dir},
-                                }
-                            )
-                        )
-                        events = await _recv_until_types(
-                            ws, {"turn.accepted", "turn.state"}, timeout=15.0
-                        )
-                        state_msg = next(m for m in events if m["type"] == "turn.state")
-                        return int(state_msg["payload"]["state"]["turn_number"])
-
-                    turn_numbers = await asyncio.gather(
-                        *(
-                            _play_turn(sockets[idx], match_ids[idx], direction)
-                            for idx in range(player_count)
-                        )
-                    )
-                    assert all(tn == expected_turn_number for tn in turn_numbers)
-
+                start_event.set()
+                done_msg = await asyncio.to_thread(done_queue.get, True, 45.0)
+                assert done_msg.get("status") == "turns_done", f"Turn burst failed: {done_msg}"
                 assert sql_count == 0, f"Expected 0 SQL queries during ticks, got {sql_count}"
                 assert redis_count == 0, f"Expected 0 Redis calls during ticks, got {redis_count}"
             finally:
@@ -302,7 +382,12 @@ async def test_100_concurrent_matches_under_200ms_and_zero_sql_redis_in_ticks() 
             assert p95_sec <= 0.2, f"p95 turn resolution exceeded 200ms: {p95_sec:.4f}s"
             assert max_sec <= 0.2, f"max turn resolution exceeded 200ms: {max_sec:.4f}s"
         finally:
-            await asyncio.gather(*(ws.close() for ws in sockets), return_exceptions=True)
+            close_event.set()
+            start_event.set()
+            await asyncio.to_thread(worker.join, 15.0)
+            if worker.is_alive():
+                worker.terminate()
+                await asyncio.to_thread(worker.join, 5.0)
             for _ in range(50):
                 if app.state.ws_manager.active_connections_count() == 0:
                     break

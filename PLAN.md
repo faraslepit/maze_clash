@@ -697,6 +697,10 @@ maze-clash/
 46. **`[ДОПУЩЕНИЕ №46]` Конфигурация пула Redis и отключение в `ws.py` при высокой конкурентности (Шаг 5.6):**
     - При нагрузочном тестировании `100` одновременных матчей (`200` WS-соединений) выявлено исчерпание дефолтного пула соединений Redis при массовом закрытии сокетов (`MaxConnectionsError`). Клиент Redis переведён на `BlockingConnectionPool(max_connections=256, timeout=5.0)`, а обработчик закрытия WS в `ws.py` пропускает вызов `matchmaking_service.handle_disconnect`, если игрок находится в активном матче (`game_session_manager.is_in_match(user.id)`), исключая лишние запросы к Redis при обрыве связи в матче.
 
+47. **`[ДОПУЩЕНИЕ №47]` Оптимизация горячего пути тика и изоляция генератора нагрузки в `test_100_concurrent_matches.py` (Шаг 5.6 fix):**
+    - На горячем пути рассылки и расчёта видимости исключены избыточные аллокации без изменения WS-контракта (`docs/WS_CONTRACT.md`) и правил 0 SQL / 0 Redis: в `MazeGrid` добавлено кэширование неизменяемых `Position` (`position_at`) и `CellDTO` (`to_cell_dto`), в `WebSocketConnectionManager` (`ws_manager.py`) `state.model_dump(mode="json")` заменён на прямую сериализацию `_serialize_match_state` (с тестом эквивалентности формату Pydantic) и прямой вызов `_send_one` без лишнего `asyncio.gather`, а в `ws.py` переиспользуется `closed_task` между фреймами.
+    - В `backend/tests/load/test_100_concurrent_matches.py` 200 клиентских WS-соединений вынесены в изолированный процесс (`multiprocessing.get_context("spawn")`), чтобы клиентские корутины не конкурировали с 1-worker сервером Uvicorn за один `asyncio` event loop и GIL, сохраняя замер `turn_resolution_seconds`, `active_matches == 100`, `ws_connections == 200`, `0` SQL / `0` Redis в тиках и жёсткие пороги `p95 <= 0.2 с`, `max <= 0.2 с`.
+
 ---
 
 ### 5.2. Риски проекта и меры снижения в плане (`architecture.pdf` табл. 8)

@@ -354,3 +354,62 @@ def test_to_player_outcome_for_all_outcomes_and_both_players() -> None:
         to_player_outcome(MatchOutcome.WIN, p1, None)
     with pytest.raises(ValueError):
         to_player_outcome(MatchOutcome.TECH_WIN, p1, None)
+
+
+def test_ws_manager_fast_match_state_serializer_matches_pydantic() -> None:
+    from app.gateway.ws_manager import _serialize_match_state
+
+    cell_a = CellDTO(
+        x=0,
+        y=0,
+        wall_up=True,
+        wall_down=False,
+        wall_left=True,
+        wall_right=False,
+        is_exit=False,
+    )
+    cell_b = CellDTO(
+        x=1,
+        y=1,
+        wall_up=False,
+        wall_down=True,
+        wall_left=False,
+        wall_right=True,
+        is_exit=True,
+    )
+
+    samples = [
+        MatchStateDTO(
+            match_id=uuid4(),
+            position=Position(x=0, y=0),
+            opponent_pos=None,
+            visible_cells=[cell_a],
+            discovered_cells=None,
+            maze_width=14,
+            maze_height=14,
+            vision_radius=2,
+            turn_number=1,
+            turn_deadline_utc=datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC),
+            waiting_for_opponent=False,
+            status=MatchStatus.RUNNING,
+        ),
+        MatchStateDTO(
+            match_id=uuid4(),
+            position=Position(x=1, y=1),
+            opponent_pos=Position(x=2, y=3),
+            visible_cells=[cell_a, cell_b],
+            discovered_cells=[cell_a],
+            maze_width=24,
+            maze_height=24,
+            vision_radius=2,
+            turn_number=7,
+            turn_deadline_utc=datetime(
+                2026, 6, 15, 8, 30, 45, 654321, tzinfo=timezone(timedelta(hours=3))
+            ),
+            waiting_for_opponent=True,
+            status=MatchStatus.PAUSED,
+        ),
+    ]
+
+    for dto in samples:
+        assert _serialize_match_state(dto) == dto.model_dump(mode="json")

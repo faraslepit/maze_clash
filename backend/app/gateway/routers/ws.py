@@ -266,22 +266,21 @@ async def websocket_endpoint(
     await websocket.accept()
     entry = await ws_manager.register(user.id, websocket)
 
+    closed_task: asyncio.Task[bool] | None = None
     try:
         await _sync_active_match_on_connect(user.id, game_session_manager, ws_manager)
+        closed_task = asyncio.create_task(entry.closed_event.wait())
 
         while not entry.closed_event.is_set():
             receive_task = asyncio.create_task(websocket.receive())
-            closed_task = asyncio.create_task(entry.closed_event.wait())
-            done, pending = await asyncio.wait(
+            done, _ = await asyncio.wait(
                 {receive_task, closed_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-
-            if closed_task in done:
+            if closed_task in done or entry.closed_event.is_set():
+                if not receive_task.done():
+                    receive_task.cancel()
+                    await asyncio.gather(receive_task, return_exceptions=True)
                 break
 
             message = receive_task.result()
@@ -344,6 +343,9 @@ async def websocket_endpoint(
             exc_type=type(exc).__name__,
         )
     finally:
+        if closed_task is not None and not closed_task.done():
+            closed_task.cancel()
+            await asyncio.gather(closed_task, return_exceptions=True)
         is_current = await ws_manager.unregister(user.id, entry.connection_id)
         if is_current:
             if game_session_manager.is_in_match(user.id):
