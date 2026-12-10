@@ -1,6 +1,35 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient, ApiError } from '../api/client';
 import { QueueWsClient } from '../api/queueWs';
+import { WsSessionClient, type WsConnectionStatus } from '../api/ws';
+
+interface FakeSocket {
+  readyState: number;
+  onopen: ((ev: Event) => void) | null;
+  onmessage: ((ev: MessageEvent) => void) | null;
+  onerror: ((ev: Event) => void) | null;
+  onclose: ((ev: CloseEvent) => void) | null;
+  send: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+}
+
+function createSocketFactory() {
+  const sockets: FakeSocket[] = [];
+  const factory = vi.fn((_url: string) => {
+    const sock: FakeSocket = {
+      readyState: WebSocket.CONNECTING,
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send: vi.fn(),
+      close: vi.fn(),
+    };
+    sockets.push(sock);
+    return sock as unknown as WebSocket;
+  });
+  return { sockets, factory };
+}
 
 describe('ApiClient', () => {
   it('attaches Bearer JWT from sessionStorage on authenticated requests', async () => {
@@ -116,53 +145,36 @@ describe('ApiClient', () => {
   });
 });
 
-describe('QueueWsClient', () => {
+describe('QueueWsClient / WsSessionClient', () => {
   it('responds with pong on ping and flushes queued queue.join on open without logging token', () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const sent: string[] = [];
-    let fakeSocket: {
-      readyState: number;
-      onopen: ((ev: Event) => void) | null;
-      onmessage: ((ev: MessageEvent) => void) | null;
-      onerror: ((ev: Event) => void) | null;
-      onclose: ((ev: CloseEvent) => void) | null;
-      send: (data: string) => void;
-      close: (code?: number, reason?: string) => void;
-    } | null = null;
-
-    const client = new QueueWsClient((_url) => {
-      fakeSocket = {
-        readyState: WebSocket.CONNECTING,
-        onopen: null,
-        onmessage: null,
-        onerror: null,
-        onclose: null,
-        send: (data) => sent.push(data),
-        close: vi.fn(),
-      };
-      return fakeSocket as unknown as WebSocket;
-    });
+    const { sockets, factory } = createSocketFactory();
+    const client = new QueueWsClient(factory);
 
     const onQueueJoined = vi.fn();
     client.setHandlers({ onQueueJoined });
     client.connect('ws-secret-jwt-token');
     client.joinQueue('medium');
 
-    expect(sent).toHaveLength(0);
-    fakeSocket!.readyState = WebSocket.OPEN;
-    fakeSocket!.onopen?.(new Event('open'));
-    expect(sent).toEqual([JSON.stringify({ type: 'queue.join', payload: { level: 'medium' } })]);
+    const sock = sockets[0];
+    expect(sock.send).not.toHaveBeenCalled();
 
-    fakeSocket!.onmessage?.(
+    sock.readyState = WebSocket.OPEN;
+    sock.onopen?.(new Event('open'));
+    expect(sock.send).toHaveBeenCalledWith(
+      JSON.stringify({ type: 'queue.join', payload: { level: 'medium' } }),
+    );
+
+    sock.onmessage?.(
       new MessageEvent('message', { data: JSON.stringify({ type: 'ping', payload: {} }) }),
     );
-    expect(sent).toContain(JSON.stringify({ type: 'pong', payload: {} }));
+    expect(sock.send).toHaveBeenCalledWith(JSON.stringify({ type: 'pong', payload: {} }));
 
-    fakeSocket!.onmessage?.(
+    sock.onmessage?.(
       new MessageEvent('message', {
         data: JSON.stringify({ type: 'queue.joined', payload: { level: 'medium' } }),
       }),
@@ -177,4 +189,77 @@ describe('QueueWsClient', () => {
     ].flatMap((args) => args.map((item) => String(item)));
     expect(allCalls.some((msg) => msg.includes('ws-secret-jwt-token'))).toBe(false);
   });
+
+  it('reconnects with exponential backoff and stops after max attempts', () => {
+    vi.useFakeTimers();
+    try {
+      const { sockets, factory } = createSocketFactory();
+      const statuses: WsConnectionStatus[] = [];
+      const client = new WsSessionClient({
+        wsFactory: factory,
+        initialReconnectDelayMs: 500,
+        maxReconnectDelayMs: 5000,
+        maxReconnectAttempts: 2,
+      });
+
+      client.setHandlers({
+        onStatusChange: (status) => statuses.push(status),
+      });
+
+      client.connect('token-1');
+      expect(factory).toHaveBeenCalledTimes(1);
+
+      // Первый обрыв -> задержка 500 мс
+      sockets[0].onclose?.({ code: 1006, reason: '' } as CloseEvent);
+      expect(statuses).toContain('reconnecting');
+      vi.advanceTimersByTime(499);
+      expect(factory).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(factory).toHaveBeenCalledTimes(2);
+
+      // Второй обрыв -> задержка 1000 мс
+      sockets[1].onclose?.({ code: 1006, reason: '' } as CloseEvent);
+      vi.advanceTimersByTime(999);
+      expect(factory).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1);
+      expect(factory).toHaveBeenCalledTimes(3);
+
+      // Третий обрыв -> лимит исчерпан, переход в disconnected
+      sockets[2].onclose?.({ code: 1006, reason: '' } as CloseEvent);
+      expect(statuses[statuses.length - 1]).toBe('disconnected');
+      vi.advanceTimersByTime(10000);
+      expect(factory).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [4000, 'replaced'],
+    [1008, 'auth_blocked'],
+  ] as const)(
+    'does not auto-reconnect when server closes with code %i (%s)',
+    (closeCode, expectedStatus) => {
+      vi.useFakeTimers();
+      try {
+        const { sockets, factory } = createSocketFactory();
+        const statuses: WsConnectionStatus[] = [];
+        const client = new WsSessionClient({ wsFactory: factory });
+        client.setHandlers({
+          onStatusChange: (status) => statuses.push(status),
+        });
+
+        client.connect('token-2');
+        sockets[0].readyState = WebSocket.OPEN;
+        sockets[0].onopen?.(new Event('open'));
+        sockets[0].onclose?.({ code: closeCode, reason: 'closed by policy' } as CloseEvent);
+
+        vi.advanceTimersByTime(30000);
+        expect(factory).toHaveBeenCalledTimes(1);
+        expect(statuses[statuses.length - 1]).toBe(expectedStatus);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });

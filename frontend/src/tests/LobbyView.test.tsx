@@ -1,12 +1,16 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../api/client';
 import type { IQueueWsClient, QueueWsHandlers } from '../api/queueWs';
 import { AuthProvider } from '../state/authContext';
 import { LobbyView } from '../views/LobbyView';
-import { MatchStubView } from '../views/MatchStubView';
+
+function MatchRouteStub() {
+  const { matchId } = useParams<{ matchId: string }>();
+  return <div>MATCH_PAGE:{matchId}</div>;
+}
 
 class MockQueueWsClient implements IQueueWsClient {
   handlers: QueueWsHandlers = {};
@@ -40,7 +44,7 @@ function renderLobby(mockWs: MockQueueWsClient) {
       <AuthProvider client={client}>
         <Routes>
           <Route path="/lobby" element={<LobbyView queueClient={mockWs} />} />
-          <Route path="/match/:matchId" element={<MatchStubView />} />
+          <Route path="/match/:matchId" element={<MatchRouteStub />} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>,
@@ -135,7 +139,6 @@ describe('LobbyView', () => {
       });
     });
 
-    expect(await screen.findByText('Матч найден')).toBeInTheDocument();
-    expect(screen.getByText('match-123')).toBeInTheDocument();
+    expect(await screen.findByText('MATCH_PAGE:match-123')).toBeInTheDocument();
   });
 });

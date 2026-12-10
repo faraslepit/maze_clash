@@ -2,10 +2,11 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { getHomePathForRole, useAuth } from './state/authContext';
+import { WsSessionProvider } from './state/wsSessionContext';
 import { AdminStubView } from './views/AdminStubView';
 import { AuthView } from './views/AuthView';
 import { LobbyView } from './views/LobbyView';
-import { MatchStubView } from './views/MatchStubView';
+import { MatchView } from './views/MatchView';
 
 function RootRedirect() {
   const { user, isAuthenticated, isInitializing } = useAuth();
@@ -25,9 +26,10 @@ function RootRedirect() {
 export function App() {
   const location = useLocation();
   const isAuthRoute = location.pathname.startsWith('/auth');
+  const isMatchRoute = location.pathname.startsWith('/match');
 
   return (
-    <>
+    <WsSessionProvider>
       <svg
         className="app-scratches"
         viewBox="0 0 1280 720"
@@ -41,7 +43,11 @@ export function App() {
 
       <Navbar />
 
-      <main className={`app-main ${isAuthRoute ? 'app-main--centered' : ''}`}>
+      <main
+        className={`app-main ${isAuthRoute ? 'app-main--centered' : ''} ${
+          isMatchRoute ? 'app-main--match' : ''
+        }`}
+      >
         <Routes>
           <Route path="/auth" element={<AuthView />} />
           <Route
@@ -56,7 +62,7 @@ export function App() {
             path="/match/:matchId"
             element={
               <ProtectedRoute allowedRoles={['PLAYER', 'MODERATOR']}>
-                <MatchStubView />
+                <MatchView />
               </ProtectedRoute>
             }
           />
@@ -72,6 +78,6 @@ export function App() {
           <Route path="*" element={<RootRedirect />} />
         </Routes>
       </main>
-    </>
+    </WsSessionProvider>
   );
 }

@@ -87,6 +87,31 @@ export interface MatchStartedPayload {
   state: MatchStateDTO;
 }
 
+export interface TurnAcceptedPayload {
+  match_id: string;
+}
+
+export interface TurnStatePayload {
+  match_id: string;
+  state: MatchStateDTO;
+}
+
+export interface PlayerDisconnectedPayload {
+  match_id: string;
+  reconnect_deadline_utc: string;
+}
+
+export interface PlayerReconnectedPayload {
+  match_id: string;
+  state: MatchStateDTO;
+}
+
+export interface MatchFinishedPayload {
+  match_id: string;
+  outcome: PlayerOutcome;
+  points_delta: number;
+}
+
 export interface WsErrorPayload {
   code: string;
   message: string;
@@ -97,9 +122,15 @@ export type WsIncomingEvent =
   | { type: 'queue.joined'; payload: QueueJoinedPayload }
   | { type: 'queue.left'; payload: QueueLeftPayload }
   | { type: 'match.started'; payload: MatchStartedPayload }
+  | { type: 'turn.accepted'; payload: TurnAcceptedPayload }
+  | { type: 'turn.state'; payload: TurnStatePayload }
+  | { type: 'player.disconnected'; payload: PlayerDisconnectedPayload }
+  | { type: 'player.reconnected'; payload: PlayerReconnectedPayload }
+  | { type: 'match.finished'; payload: MatchFinishedPayload }
   | { type: 'error'; payload: WsErrorPayload };
 
 export type WsOutgoingEvent =
   | { type: 'pong'; payload: Record<string, never> }
   | { type: 'queue.join'; payload: { level: DifficultyLevel } }
-  | { type: 'queue.leave'; payload: { level?: DifficultyLevel } };
+  | { type: 'queue.leave'; payload: { level?: DifficultyLevel } }
+  | { type: 'turn.move'; payload: { match_id: string; direction: Direction } };

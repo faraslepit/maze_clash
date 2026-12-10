@@ -368,7 +368,7 @@ maze-clash/
 
 ---
 
-### Итерация 4. Matchmaking Module, WebSocketConnectionManager и клиентский SPA (`ФТ-2`–`ФТ-5`, `architecture.pdf` 3.3.5 (4))
+### Итерация 4. Matchmaking Module, WebSocketConnectionManager и клиентский SPA (`ФТ-2`–`ФТ-5`, `architecture.pdf` 3.3.5 (4)) — ЗАВЕРШЕНА (`4.1`–`4.5`)
 
 - [x] **Шаг 4.1. `RedisCacheAndQueueAdapter` и `MatchmakingService` (атомарные очереди по уровням сложности)**
   - **Цель:** Реализовать очереди матчмейкинга по уровням `easy`/`medium`/`hard` в Redis с атомарным подбором пары (Lua-скрипт для проверки/извлечения ожидающего без состояния гонки и учётом индекса «игрок в очереди»), запретом двойного входа в очередь/активный матч (`Д-10`), запретом для `BLOCKED`/`ADMIN`, отменой поиска `leave_queue` и удалением при разрыве соединения.
@@ -404,7 +404,7 @@ maze-clash/
   - **Команда проверки:** `cd frontend && npm ci && npm run typecheck && npm test -- --run`
   - **Критерий готовности:** SPA собирается в статический бандл без ошибок TypeScript; поиск матча запускается ровно в 2 действия; тесты `AuthView` и `LobbyView` зелёные.
 
-- [ ] **Шаг 4.5. `WS Session Client`, `CanvasMazeRenderer` и экран матча `MatchView`**
+- [x] **Шаг 4.5. `WS Session Client`, `CanvasMazeRenderer` и экран матча `MatchView`**
   - **Цель:** Реализовать WS-клиент с переподключением и синхронизацией таймера по `turn_deadline_utc`, 2D-рендерер на HTML5 Canvas (память ранее открытых клеток, выделение текущей видимой зоны в радиусе `vision_radius`, стены, старт/выход, маркер игрока и маркер соперника при видимости) и экран `MatchView` (стрелки/WASD + кнопки, индикатор «ожидание хода соперника», отображение `vision_radius` без доп. действий, баннер паузы и отсчёт `30 с` по `reconnect_deadline_utc`, экран итога матча).
   - **Файлы:** `frontend/src/api/ws.ts`, `frontend/src/canvas/MazeRenderer.ts`, `frontend/src/canvas/CanvasMaze.tsx`, `frontend/src/views/MatchView.tsx`, `frontend/src/tests/CanvasMaze.test.tsx`, `frontend/src/tests/MatchView.test.tsx`.
   - **ФТ / UC / СЦ / Архитектура:** `ФТ-3`–`ФТ-6`, `UC-04`–`UC-10`, `СЦ-03`–`СЦ-07`, НФТ «Удобство использования» (индикация `vision_radius` и ожидания соперника без доп. действий), «Совместимость» (`>= 1280×720`), `architecture.pdf` 3.1.2 (`WS Session Client`, `Canvas Maze Renderer`, `MatchView`).
@@ -663,6 +663,18 @@ maze-clash/
 37. **`[ДОПУЩЕНИЕ №37]` Разрез WS-клиента между шагами 4.4 и 4.5 (`queueWs.ts` vs `ws.ts`) и фиксация дизайн-системы (Шаг 4.4):**
     - В шаге 4.4 реализован тонкий типизированный клиент очереди `QueueWsClient` (`frontend/src/api/queueWs.ts`), поддерживающий `/ws?token=<JWT>`, обязательный `ping`/`pong` heartbeat по `docs/WS_CONTRACT.md`, буферизацию отправки до открытия сокета и события `queue.join`, `queue.leave`, `queue.joined`, `queue.left`, `error`, `match.started` (переход на заглушку `MatchStubView`). В шаге 4.5 `WS Session Client` (`frontend/src/api/ws.ts`) расширит эту схему игровыми командами и событиями (`turn.move`, `turn.accepted`, `turn.state`, `player.disconnected`, `player.reconnected`, `match.finished`, реконнект и синхронизация таймера по `turn_deadline_utc`) и подключит `MatchView` + `CanvasMazeRenderer`.
     - Дизайн-система («старая киноплёнка, уголь и сырой камень», палитра CSS-переменных, локальные шрифты `IBM Plex Sans` и `PT Mono`, PNG-тайл зерна с `--grain-opacity`/`--scratch-opacity`, правила Canvas) зафиксирована в `frontend/DESIGN.md`; игровые константы (`15 с`, `30 с`, `vision_radius = 2`, размеры `14/19/24`) и правила валидации вынесены в `frontend/src/constants/game.ts`.
+
+38. **`[ДОПУЩЕНИЕ №38]` Единый `WsSessionProvider`, разрез `ws.ts`/`queueWs.ts` и ограничения авто-реконнекта (Шаг 4.5):**
+    - Одно WebSocket-соединение `/ws?token=<JWT>` на всё авторизованное приложение (для `PLAYER` и `MODERATOR`) создаётся и удерживается в `WsSessionProvider` (`frontend/src/state/wsSessionContext.tsx`): лобби и матч разделяют один сокет, состояние `MatchStateDTO` из `match.started` не теряется при переходе `/lobby` → `/match/:id`, а событие `player.reconnected` (после F5 или повторного открытия вкладки) автоматически восстанавливает память карты и переводит игрока в `/match/:id`.
+    - Полноценный `WsSessionClient` реализован в `frontend/src/api/ws.ts`; `frontend/src/api/queueWs.ts` оставлен как тонкий типизированный реэкспорт `IQueueWsClient`/`QueueWsClient` поверх `WsSessionClient` для обратной совместимости с тестами шага 4.4.
+    - Автоматический реконнект использует экспоненциальную задержку `500 мс` → `5000 мс` с ограничением `6` попыток (`WS_RECONNECT_CONFIG`); при закрытии сервером кодами `4000` (заменён другой вкладкой) и `1008` (отказ авторизации/политики) переподключения не запускаются, а отображается статус и кнопка «Подключиться снова».
+
+39. **`[ДОПУЩЕНИЕ №39]` Клиентская индикация таймеров и сдвиг часов клиента (Шаг 4.5):**
+    - Отсчёт таймера хода по `turn_deadline_utc` (`0..15 с`) и таймера переподключения по `reconnect_deadline_utc` (`0..30 с`) вычисляется на клиенте относительно `Date.now()` и обновляется по интервалу `250 мс` (на паузе таймер хода замирает). Возможный сдвиг часов браузера относительно серверного UTC не влияет на исход и правила матча, так как серверный `MatchTimerManager` (`time.monotonic()`) остаётся единственным источником истины.
+
+40. **`[ДОПУЩЕНИЕ №40]` Мок Canvas API в тестах `jsdom`, канонический хеш стен и подмножества шрифтов (Шаг 4.5):**
+    - В Vitest (`jsdom`) отсутствует нативный `CanvasRenderingContext2D`; без установки нативных пакетов (`node-canvas`) в `setup.ts` и `CanvasMaze.test.tsx` используется детерминированный mock-контекст и mock `offscreenCanvas`.
+    - Смещение промежуточных вершин «живых» стен (`<= 1.5 px`) вычисляется по каноническому ребру сетки `(orientation, ex, ey)` (`canonicalEdge`), чтобы смежные клетки рисовали общую стену одинаково без расхождения; локальные `@fontsource`-импорты ограничены подмножествами `cyrillic` и `latin` (`8` начертаний вместо `22`).
 
 ---
 

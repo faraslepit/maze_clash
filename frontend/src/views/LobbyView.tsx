@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { QueueWsClient, type IQueueWsClient } from '../api/queueWs';
+import type { IQueueWsClient } from '../api/queueWs';
+import { ConnectionBanner } from '../components/ConnectionBanner';
 import { AlertIcon } from '../components/Icons';
 import { DIFFICULTY_OPTIONS, GAME_CONFIG } from '../constants/game';
 import { useAuth } from '../state/authContext';
+import { useWsSession } from '../state/wsSessionContext';
 import type { DifficultyLevel } from '../types/contracts';
 
-type LobbyPhase = 'idle' | 'selecting' | 'joining' | 'searching';
+type LocalLobbyPhase = 'idle' | 'selecting' | 'joining' | 'searching';
 
 export interface LobbyViewProps {
   queueClient?: IQueueWsClient;
@@ -17,19 +19,14 @@ function getLevelLabel(level: DifficultyLevel): string {
   return found ? `${found.label} (${found.width} × ${found.height})` : level;
 }
 
-export function LobbyView({ queueClient }: LobbyViewProps) {
+function LegacyLobbyView({ queueClient }: { queueClient: IQueueWsClient }) {
   const { token } = useAuth();
   const navigate = useNavigate();
 
-  const client = useMemo<IQueueWsClient>(
-    () => queueClient ?? new QueueWsClient(),
-    [queueClient],
-  );
-
-  const [phase, setPhase] = useState<LobbyPhase>('idle');
+  const [phase, setPhase] = useState<LocalLobbyPhase>('idle');
   const [selectedLevel, setSelectedLevel] = useState<DifficultyLevel | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const phaseRef = useRef<LobbyPhase>('idle');
+  const phaseRef = useRef<LocalLobbyPhase>('idle');
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -40,7 +37,7 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
       return;
     }
 
-    client.setHandlers({
+    queueClient.setHandlers({
       onQueueJoined: (payload) => {
         setSelectedLevel(payload.level);
         setPhase('searching');
@@ -52,9 +49,11 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
       },
       onMatchStarted: (payload) => {
         setPhase('idle');
-        navigate(`/match/${payload.match_id}`, {
-          state: { matchState: payload.state },
-        });
+        navigate(`/match/${payload.match_id}`);
+      },
+      onPlayerReconnected: (payload) => {
+        setPhase('idle');
+        navigate(`/match/${payload.match_id}`);
       },
       onError: (payload) => {
         setErrorMessage(payload.message);
@@ -77,30 +76,54 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
       },
     });
 
-    client.connect(token);
-
+    queueClient.connect(token);
     return () => {
-      client.disconnect();
+      queueClient.disconnect();
     };
-  }, [client, navigate, token]);
+  }, [navigate, queueClient, token]);
 
-  const handleStartClick = () => {
-    setErrorMessage(null);
-    setPhase('selecting');
-  };
+  return (
+    <LobbyBody
+      phase={phase}
+      selectedLevel={selectedLevel}
+      errorMessage={errorMessage}
+      onStartClick={() => {
+        setErrorMessage(null);
+        setPhase('selecting');
+      }}
+      onSelectLevel={(level) => {
+        setErrorMessage(null);
+        setSelectedLevel(level);
+        setPhase('joining');
+        queueClient.joinQueue(level);
+      }}
+      onCancelSearch={() => {
+        setErrorMessage(null);
+        queueClient.leaveQueue(selectedLevel ?? undefined);
+      }}
+    />
+  );
+}
 
-  const handleSelectLevel = (level: DifficultyLevel) => {
-    setErrorMessage(null);
-    setSelectedLevel(level);
-    setPhase('joining');
-    client.joinQueue(level);
-  };
+interface LobbyBodyProps {
+  phase: LocalLobbyPhase;
+  selectedLevel: DifficultyLevel | null;
+  errorMessage: string | null;
+  connectionBanner?: React.ReactNode;
+  onStartClick: () => void;
+  onSelectLevel: (level: DifficultyLevel) => void;
+  onCancelSearch: () => void;
+}
 
-  const handleCancelSearch = () => {
-    setErrorMessage(null);
-    client.leaveQueue(selectedLevel ?? undefined);
-  };
-
+function LobbyBody({
+  phase,
+  selectedLevel,
+  errorMessage,
+  connectionBanner,
+  onStartClick,
+  onSelectLevel,
+  onCancelSearch,
+}: LobbyBodyProps) {
   return (
     <section className="panel panel--lobby" aria-label="Лобби подбора матча">
       <span className="panel__corner panel__corner--tl" aria-hidden="true" />
@@ -126,6 +149,8 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
         </span>
       </div>
 
+      {connectionBanner}
+
       {errorMessage && (
         <div className="alert alert--error" role="alert">
           <AlertIcon className="alert__icon" />
@@ -138,7 +163,7 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
           <button
             type="button"
             className="btn btn--primary btn--start"
-            onClick={handleStartClick}
+            onClick={onStartClick}
           >
             Старт
           </button>
@@ -154,7 +179,7 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
                 key={option.level}
                 type="button"
                 className="level-card"
-                onClick={() => handleSelectLevel(option.level)}
+                onClick={() => onSelectLevel(option.level)}
               >
                 <span className="level-card__title">{option.label}</span>
                 <span className="level-card__size">
@@ -180,12 +205,67 @@ export function LobbyView({ queueClient }: LobbyViewProps) {
           <button
             type="button"
             className="btn btn--danger"
-            onClick={handleCancelSearch}
+            onClick={onCancelSearch}
           >
             Отменить поиск
           </button>
         </div>
       )}
     </section>
+  );
+}
+
+export function LobbyView({ queueClient }: LobbyViewProps) {
+  if (queueClient) {
+    return <LegacyLobbyView queueClient={queueClient} />;
+  }
+
+  return <SessionLobbyView />;
+}
+
+function SessionLobbyView() {
+  const {
+    connectionStatus,
+    connectionReason,
+    reconnectAttempt,
+    queuePhase,
+    queuedLevel,
+    lastError,
+    joinQueue,
+    leaveQueue,
+    reconnectNow,
+    clearError,
+  } = useWsSession();
+
+  const [selecting, setSelecting] = useState(false);
+
+  const effectivePhase: LocalLobbyPhase =
+    queuePhase !== 'idle' ? queuePhase : selecting ? 'selecting' : 'idle';
+
+  return (
+    <LobbyBody
+      phase={effectivePhase}
+      selectedLevel={queuedLevel}
+      errorMessage={lastError?.message ?? null}
+      connectionBanner={
+        <ConnectionBanner
+          status={connectionStatus}
+          reason={connectionReason}
+          reconnectAttempt={reconnectAttempt}
+          onReconnect={reconnectNow}
+        />
+      }
+      onStartClick={() => {
+        clearError();
+        setSelecting(true);
+      }}
+      onSelectLevel={(level) => {
+        setSelecting(false);
+        joinQueue(level);
+      }}
+      onCancelSearch={() => {
+        leaveQueue(queuedLevel ?? undefined);
+      }}
+    />
   );
 }
