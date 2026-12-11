@@ -14,10 +14,12 @@ def test_spa_root_returns_html_via_nginx(client: httpx.Client) -> None:
 
 
 def test_api_health_returns_ok(client: httpx.Client) -> None:
-    """GET /api/health returns 200 OK with expected JSON body."""
+    """GET /api/health returns 200 OK with status and version."""
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    payload = resp.json()
+    assert payload["status"] == "ok"
+    assert isinstance(payload.get("version"), str) and payload["version"]
 
 
 def test_prometheus_metrics_when_configured(metrics_url: str | None) -> None:

@@ -65,7 +65,9 @@ async def test_health_and_metrics_remain_public(
     _, client, _ = auth_app_and_client
     health = await client.get("/api/health")
     assert health.status_code == 200
-    assert health.json() == {"status": "ok"}
+    health_data = health.json()
+    assert health_data["status"] == "ok"
+    assert isinstance(health_data["version"], str) and health_data["version"]
 
     metrics = await client.get("/metrics")
     assert metrics.status_code == 200

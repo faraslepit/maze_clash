@@ -3,6 +3,7 @@ import json
 import structlog
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
 from app.core.logging import configure_logging, mask_sensitive_data
 from app.core.metrics import TURN_RESOLUTION_SECONDS
 from app.main import create_app
@@ -53,7 +54,9 @@ def test_health_and_metrics_endpoints() -> None:
 
     health_resp = client.get("/api/health")
     assert health_resp.status_code == 200
-    assert health_resp.json() == {"status": "ok"}
+    health_data = health_resp.json()
+    assert health_data["status"] == "ok"
+    assert isinstance(health_data["version"], str) and health_data["version"]
 
     TURN_RESOLUTION_SECONDS.observe(0.015)
     metrics_resp = client.get("/metrics")
@@ -63,3 +66,17 @@ def test_health_and_metrics_endpoints() -> None:
     assert "turn_resolution_seconds_bucket" in body
     assert "active_matches_total" in body
     assert "ws_connections_total" in body
+
+
+def test_health_reports_configured_app_version() -> None:
+    app = create_app(
+        Settings(
+            jwt_secret_key="test-secret",
+            app_version="sha-1234567",
+        )
+    )
+    client = TestClient(app)
+
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "version": "sha-1234567"}

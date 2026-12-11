@@ -1,0 +1,90 @@
+name: maze-clash-deploy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-maze}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-maze_clash}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-maze} -d ${POSTGRES_DB:-maze_clash}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    image: maze-clash-backend:${IMAGE_TAG:?IMAGE_TAG is required}
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_VERSION: ${IMAGE_TAG:?IMAGE_TAG is required}
+      ENVIRONMENT: ${ENVIRONMENT:-staging}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-1440}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME must be set}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
+      MATCH_TURN_TIMEOUT_SEC: ${MATCH_TURN_TIMEOUT_SEC:-15}
+      MATCH_RECONNECT_TIMEOUT_SEC: ${MATCH_RECONNECT_TIMEOUT_SEC:-30}
+      MATCH_VISION_RADIUS: ${MATCH_VISION_RADIUS:-2}
+      MATCH_LOOP_FACTOR: ${MATCH_LOOP_FACTOR:-0.10}
+      MATCH_MAX_CONSECUTIVE_SKIPS: ${MATCH_MAX_CONSECUTIVE_SKIPS:-10}
+      MATCH_EASY_SIZE: ${MATCH_EASY_SIZE:-14}
+      MATCH_MEDIUM_SIZE: ${MATCH_MEDIUM_SIZE:-19}
+      MATCH_HARD_SIZE: ${MATCH_HARD_SIZE:-24}
+    ports:
+      - "127.0.0.1:${BACKEND_METRICS_PORT:-8001}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  nginx:
+    image: maze-clash-nginx:${IMAGE_TAG:?IMAGE_TAG is required}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8081}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/api/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9091}:9090"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

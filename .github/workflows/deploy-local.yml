@@ -1,0 +1,135 @@
+name: Local CI/CD (Staging -> E2E -> Production)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: maze-clash-local-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-unit:
+    name: "1. Сборка и unit-тесты"
+    runs-on: [self-hosted, macOS]
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure macOS PATH for Docker and uv
+        run: |
+          echo "/Applications/Docker.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Compute versioned image tag
+        id: meta
+        run: |
+          IMAGE_TAG="sha-${GITHUB_SHA::7}"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Computed IMAGE_TAG=${IMAGE_TAG}"
+
+      - name: Backend lint and unit tests
+        run: |
+          cd backend
+          uv sync --extra dev
+          uv run --no-sync ruff check app tests
+          uv run --no-sync ruff check ../e2e
+          uv run --no-sync pytest tests/unit -q
+
+      - name: Frontend typecheck, unit tests and build (node:22-alpine)
+        run: |
+          docker run --rm -v "$PWD/frontend:/app" -w /app node:22-alpine \
+            sh -c "npm ci && npm run typecheck && npm test -- --run && npm run build"
+
+      - name: Build versioned Docker images
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          docker build -t "maze-clash-backend:${IMAGE_TAG}" ./backend
+          docker build -t "maze-clash-nginx:${IMAGE_TAG}" -f ./frontend/Dockerfile .
+
+  deploy-staging:
+    name: "2. Раскатка на Staging"
+    runs-on: [self-hosted, macOS]
+    needs: build-and-unit
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure macOS PATH for Docker and uv
+        run: |
+          echo "/Applications/Docker.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Deploy versioned images to Staging
+        run: |
+          chmod +x scripts/deploy.sh scripts/rollback.sh
+          ./scripts/deploy.sh staging "${{ needs.build-and-unit.outputs.image_tag }}"
+
+  e2e-staging:
+    name: "3. E2E-тесты на Staging"
+    runs-on: [self-hosted, macOS]
+    needs: [build-and-unit, deploy-staging]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure macOS PATH for Docker and uv
+        run: |
+          echo "/Applications/Docker.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Run isolated E2E suite against Staging
+        run: |
+          DEPLOY_CONFIG_DIR="${DEPLOY_CONFIG_DIR:-$HOME/.config/maze-clash}"
+          STAGING_ENV="${DEPLOY_CONFIG_DIR}/staging.env"
+          if [[ ! -f "$STAGING_ENV" ]]; then
+            echo "Error: missing Staging env file: $STAGING_ENV" >&2
+            exit 1
+          fi
+
+          set -a
+          source "$STAGING_ENV"
+          set +a
+
+          echo "::add-mask::${ADMIN_PASSWORD}"
+          echo "::add-mask::${JWT_SECRET_KEY}"
+          echo "::add-mask::${POSTGRES_PASSWORD}"
+
+          export E2E_BASE_URL="http://127.0.0.1:${HTTP_PORT}"
+          export E2E_METRICS_URL="http://127.0.0.1:${BACKEND_METRICS_PORT}/metrics"
+          export E2E_ADMIN_USERNAME="${ADMIN_USERNAME}"
+          export E2E_ADMIN_PASSWORD="${ADMIN_PASSWORD}"
+
+          cd e2e
+          uv sync
+          uv run --no-sync pytest -v
+
+  deploy-production:
+    name: "4. Раскатка на Production"
+    runs-on: [self-hosted, macOS]
+    needs: [build-and-unit, e2e-staging]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure macOS PATH for Docker and uv
+        run: |
+          echo "/Applications/Docker.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Deploy verified images to Production
+        run: |
+          chmod +x scripts/deploy.sh scripts/rollback.sh
+          ./scripts/deploy.sh production "${{ needs.build-and-unit.outputs.image_tag }}"
