@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/leaderboard", tags=["leaderboard"])
 
 @router.get("", response_model=LeaderboardResponseDTO, status_code=status.HTTP_200_OK)
 async def get_leaderboard(
-    current_user: Annotated[User, Depends(require_roles(UserRole.PLAYER, UserRole.MODERATOR))],
+    current_user: Annotated[User, Depends(require_roles(UserRole.MODERATOR))],
     rating_service: Annotated[RatingService, Depends(get_rating_service)],
     page: int = Query(default=1),
     page_size: int = Query(default=20),
