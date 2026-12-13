@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.logging import configure_logging
-from app.core.metrics import TURN_RESOLUTION_SECONDS
+from app.core.metrics import ACTIVE_MATCHES_TOTAL, TURN_RESOLUTION_SECONDS
 from app.domain.enums import DifficultyLevel, Direction, MatchOutcome, MatchStatus
 from app.modules.game_engine.config import MatchConfig
 from app.modules.game_engine.dto import MatchStateDTO, PlayerOutcome, Position
@@ -697,3 +697,38 @@ async def test_two_independent_matches_shutdown_and_no_dangling_tasks_or_secret_
         assert "position" not in record
         for seed in lifecycle.seeds_seen:
             assert str(seed) not in line
+
+
+async def test_active_matches_total_updates_on_start_finish_and_abort() -> None:
+    notifier = _RecordingNotifier()
+    lifecycle = _RecordingLifecycleHandler(notifier)
+    clock = _FakeClock()
+    timers = MatchTimerManager(time_source=clock.monotonic, utc_now_source=clock.utc_now)
+    mgr = GameSessionManager(
+        notifier=notifier,
+        lifecycle_handler=lifecycle,
+        config=MatchConfig(),
+        timer_manager=timers,
+        time_source=clock.monotonic,
+        utc_now_source=clock.utc_now,
+    )
+    assert ACTIVE_MATCHES_TOTAL._value.get() == 0.0
+
+    p1, p2, p3, p4 = uuid4(), uuid4(), uuid4(), uuid4()
+    s1 = await mgr.create_match(p1, p2, DifficultyLevel.EASY)
+    assert ACTIVE_MATCHES_TOTAL._value.get() == 1.0
+
+    s2 = await mgr.create_match(p3, p4, DifficultyLevel.MEDIUM)
+    assert ACTIVE_MATCHES_TOTAL._value.get() == 2.0
+
+    # Natural finish (reconnect timeout -> TECH_WIN) decrements gauge back to 1
+    await mgr.handle_disconnect(p1)
+    await timers.fire_reconnect_timer(s1.match_id, p1)
+    assert s1.status == MatchStatus.FINISHED
+    assert ACTIVE_MATCHES_TOTAL._value.get() == 1.0
+
+    # Force abort / shutdown decrements gauge back to 0
+    await mgr.shutdown()
+    assert s2.status == MatchStatus.FINISHED
+    assert s2.outcome == MatchOutcome.ABORTED
+    assert ACTIVE_MATCHES_TOTAL._value.get() == 0.0

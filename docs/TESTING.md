@@ -8,11 +8,11 @@
 
 ## 1. Стратегия и пирамида тестирования
 
-Тестовый набор разделён на четыре независимых уровня общей численностью **229** автоматизированных тестов:
+Тестовый набор разделён на четыре независимых уровня общей численностью **230** автоматизированных тестов:
 
 | Уровень | Расположение | Кол-во | Внешние зависимости | Назначение |
 | --- | --- | --- | --- | --- |
-| **Backend Unit** | `backend/tests/unit/` (12 файлов) | **111** | Нет (моки/порты, in-memory) | Доменные инварианты, `AuthService`, генерация лабиринтов (`200` seed/уровень), туман войны `O(R²)`, `TurnResolver`, таймеры `15 с / 30 с`, `RatingService`, `ComplaintService`, `AdminService`, маскирование логов |
+| **Backend Unit** | `backend/tests/unit/` (12 файлов) | **112** | Нет (моки/порты, in-memory) | Доменные инварианты, `AuthService`, генерация лабиринтов (`200` seed/уровень), туман войны `O(R²)`, `TurnResolver`, таймеры `15 с / 30 с`, `active_matches_total`, `RatingService`, `ComplaintService`, `AdminService`, маскирование логов |
 | **Frontend Unit / Component** | `frontend/src/tests/` (9 файлов) | **41** | Нет (`jsdom` + Vitest + mock Canvas/WS) | Формы и валидация `AuthView`, `LobbyView` (`<= 2` действий), `MatchView` и `WsSessionProvider`, `CanvasMaze`, `LeaderboardView`, `ModerationAndAdmin`, `HistoryView`, `ApiClient` |
 | **Backend Integration** | `backend/tests/integration/` (12 файлов) | **68** | PostgreSQL 16 + Redis 7 | Миграции Alembic и ограничения БД, `Argon2id` + RBAC на реальных роутах, конкурентный matchmaking (Lua), полный WS-жизненный цикл и `ping`/`pong`, безопасность тумана войны, ACID-финализация и отмена матчей |
 | **Backend Load** | `backend/tests/load/test_100_concurrent_matches.py` | **1** | PostgreSQL 16 + Redis 7 + 1 worker Uvicorn | `100` одновременных матчей (`200` WS-клиентов, `600` тактов): контроль `p95 <= 200 мс`, `max <= 200 мс`, `0` SQL и `0` Redis в тике |
@@ -257,8 +257,19 @@
 
 Подробная инструкция по окружению приведена в [README.md](../README.md) и [e2e/README.md](../e2e/README.md):
 
-- **Backend unit (`111`):** `cd backend && uv run pytest tests/unit -q`
+- **Backend unit (`112`):** `cd backend && uv run pytest tests/unit -q`
 - **Backend integration (`68`):** `cd backend && uv run pytest tests/integration -q` *(требуются PostgreSQL 16 и Redis 7 с применённым `alembic upgrade head`)*
 - **Backend load (`1`):** `cd backend && uv run pytest tests/load -s -q` *(требуются PostgreSQL 16 и Redis 7)*
 - **Frontend (`41`):** `docker run --rm -v "$PWD/frontend:/app" -w /app node:22-alpine sh -c "npm ci && npm run typecheck && npm test -- --run"`
 - **E2E (`8`):** `cd e2e && E2E_BASE_URL=http://127.0.0.1 E2E_ADMIN_USERNAME=<admin> E2E_ADMIN_PASSWORD=<password> uv run pytest -v` *(против запущенного стека)*
+
+---
+
+## 7. Журнал использования LLM (Раздел 5 — Тестирование)
+
+| № | Задача | Результат | Использование и доработка |
+| --- | --- | --- | --- |
+| 1 | Проектирование unit-тестов для игрового движка (`test_maze_generator.py`, `test_turn_resolver.py`, `test_match_timers_and_session.py`) | Предложены каркасы тестов на `pytest` и фейковые часы (`_FakeClock`) для детерминированной проверки таймеров | Доработаны проверки 200 seed на уровень сложности, приоритет победы над 10 пропусками, изоляция рассылки вне `asyncio.Lock` и проверка счётчика `active_matches_total` при старте, завершении и прерывании матча |
+| 2 | Подготовка интеграционных тестов конкурентности и безопасности (`test_matchmaking_concurrency.py`, `test_fog_security_ws.py`, `test_moderation_api.py`) | Сгенерированы шаблоны параллельных вызовов `asyncio.gather` и WS-клиента | Самостоятельно усилены проверки утечек `seed`/координат скрытого выхода, атомарности `claim_atomic` и немедленного отзыва JWT при блокировке в PostgreSQL |
+| 3 | Разработка нагрузочного теста `test_100_concurrent_matches.py` (`100` матчей / `200` WS-клиентов) | Предложен сценарий параллельного запуска матчей и сбора метрик `/metrics` | Вынесен генератор 200 WS-клиентов в отдельный OS-процесс (`spawn`) во избежание конкуренции за GIL и добавлены перехватчики SQL/Redis для строгого доказательства `0 SQL / 0 Redis` в игровом тике |
+| 4 | Формирование изолированного E2E-набора (`e2e/tests/`) и каталога `TC-01`–`TC-24` | Предложена структура 4 тестовых модулей и таблица тест-кейсов | Адаптирована работа строго по публичным HTTP/WS контрактам через `E2E_BASE_URL` (для переиспользования на контуре Staging) и выполнена привязка каждого тест-кейса к реальному тесту в `docs/TRACE.md` |

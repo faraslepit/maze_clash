@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import structlog
 
+from app.core.metrics import ACTIVE_MATCHES_TOTAL
 from app.domain.enums import DifficultyLevel, Direction
 from app.modules.game_engine.config import MatchConfig
 from app.modules.game_engine.dto import MatchStateDTO, TurnResult
@@ -62,6 +63,7 @@ class GameSessionManager:
 
         self.active_matches: dict[UUID, MatchSession] = {}
         self.user_to_match: dict[UUID, UUID] = {}
+        ACTIVE_MATCHES_TOTAL.set(0)
 
     def is_in_match(self, user_id: UUID) -> bool:
         """Return True iff user_id currently belongs to an active match."""
@@ -116,6 +118,7 @@ class GameSessionManager:
         self.active_matches[match_id] = session
         self.user_to_match[p1_id] = match_id
         self.user_to_match[p2_id] = match_id
+        ACTIVE_MATCHES_TOTAL.set(len(self.active_matches))
 
         await self._safe_on_match_started(match_id, p1_id, p2_id, level, seed)
         dto_p1, dto_p2 = await session.start()
@@ -184,6 +187,7 @@ class GameSessionManager:
             await asyncio.gather(*(session.force_abort() for session in sessions))
         self.active_matches.clear()
         self.user_to_match.clear()
+        ACTIVE_MATCHES_TOTAL.set(0)
         await self._timers.aclose_all()
         logger.info("game_session_manager_shutdown", aborted_matches=len(sessions))
 
@@ -195,6 +199,7 @@ class GameSessionManager:
             self.user_to_match.pop(session.player1_id, None)
         if self.user_to_match.get(session.player2_id) == match_id:
             self.user_to_match.pop(session.player2_id, None)
+        ACTIVE_MATCHES_TOTAL.set(len(self.active_matches))
 
     async def _safe_on_match_started(
         self,
